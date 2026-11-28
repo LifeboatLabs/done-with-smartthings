@@ -1,0 +1,37 @@
+name: How it went
+description: Tell us how a move went, good or bad. Please don't include names, addresses or anything personal.
+title: "Move: "
+body:
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - It worked
+        - It worked, but something didn't come across
+        - It stopped part way
+        - It wouldn't start
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of device?
+      options: [Zigbee (ZHA), Zigbee (Zigbee2MQTT), Z-Wave, Matter, Samsung TV, Another brand's integration, Not sure]
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Make and model of the device
+      placeholder: e.g. Aqara motion sensor RTCGQ11LM
+  - type: input
+    id: version
+    attributes:
+      label: Home Assistant version
+      placeholder: e.g. 2026.11.3
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Copy any message the card showed. For a problem, a screenshot of the card helps (hide anything personal).

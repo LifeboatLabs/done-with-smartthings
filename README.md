@@ -1,0 +1,131 @@
+# Done With SmartThings
+
+After 15 December 2026, SmartThings only works in Home Assistant with its paid Developer Plan, and that date applies
+even where the plan isn't sold ([what SmartThings said](https://community.smartthings.com/t/changes-to-the-smartthings-integration-for-home-assistant-what-s-happening-and-what-you-need-to-do/311942)).
+
+**Done With SmartThings** is a free Home Assistant card that helps you move your devices to Home Assistant's own Zigbee,
+Z-Wave and Matter, and keeps their **names, rooms, entity IDs, history and automations**.
+
+[![Open in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=LifeboatLabs&repository=done-with-smartthings&category=plugin)
+
+<img src="images/card.png" alt="The card: a countdown to 15 December, a snapshot step, and a Zigbee motion sensor found on ZHA, with its entities paired up and a list of what will change" width="600">
+
+**This is a beta (version 0.1.0).** It's tested against a pretend Home Assistant built from Home Assistant's own code,
+not yet on many real homes. Make a backup first, and please [tell us how it goes](https://github.com/LifeboatLabs/done-with-smartthings/issues).
+
+## What it does
+
+1. **Takes a snapshot** of everything SmartThings put into Home Assistant: devices, entities, names, rooms, labels, and
+   the automations, scripts and scenes that use them. It also asks SmartThings how each device connects (Zigbee, Z-Wave,
+   Matter, a brand's cloud), which only works while SmartThings still does. Nothing in Home Assistant changes.
+2. **Finds each device again** once you've moved it: by its Zigbee address on ZHA or Zigbee2MQTT, by its serial number
+   on Matter, and by its network address for Samsung TVs. If it can't tell, you pick the device from a list.
+3. **Moves it over**, after showing you every change:
+   - the new entities take over the old entity IDs, so dashboards, automations, scripts, the energy dashboard and history carry on
+   - the device gets its old name, room and labels
+   - entity names, icons, labels and aliases come across, and so does whether each one is shared with Assist, Alexa or Google Assistant
+   - automations and scripts that point at the device itself (device triggers, conditions and actions) are pointed at the new one
+4. **Undoes it** if you change your mind.
+
+You still move each device yourself: remove it in the SmartThings app, then add it in Home Assistant. The card does
+everything around that: the renaming, the rooms and the automations.
+
+## What it can't do
+
+- **Samsung appliances** (washers, fridges, ovens) only connect through Samsung's cloud. There's no local way to keep them
+  in Home Assistant without the Developer Plan.
+- **Zigbee and Z-Wave need an adapter** plugged into Home Assistant (with ZHA, Zigbee2MQTT or Z-Wave JS set up).
+- **Entities with no match aren't moved.** Buttons often work differently on their new integration, so the card lists the
+  automations to check.
+- **Automations written in YAML** can't be changed by the card. It tells you which ones use the device.
+- **SmartThings scenes** run in Samsung's cloud. The card lists them so you can make them again.
+
+## Install
+
+**Home Assistant 2026.11 or later**, with the Marketplace:
+
+1. Go to **Settings** > **Marketplace** and select **Add from link**.
+2. Under **GitHub link**, enter `LifeboatLabs/done-with-smartthings` and select **Add**. The first time, Home Assistant asks
+   you to connect GitHub. If it asks for a type, choose **Dashboard**.
+3. Install it, then reload your browser.
+
+**Older Home Assistant with HACS:** in HACS, open the menu (three dots) > **Custom repositories**, add
+`https://github.com/LifeboatLabs/done-with-smartthings` with the type **Dashboard**, then download it and reload your browser.
+
+**Then add the card:** go to **Settings** > **Dashboards** > **Add dashboard** > **New dashboard from scratch** and call it
+"Moving". Open it, select the pencil to edit, select **Add card** and search for **Done With SmartThings**.
+In YAML it's `type: custom:done-with-smartthings-card`.
+
+You need to be an administrator. Moving devices needs Home Assistant 2026.8 or later (that's when Home Assistant
+started keeping each integration's devices separate, which the card relies on). The snapshot works on older versions,
+so you can take it now and update later.
+
+## Is it safe?
+
+- It only reads until you select **Move it** on a device, and it shows every change first.
+- It only talks to your own Home Assistant, through the same connection the dashboard uses. There are no servers and
+  no tracking. (The browser test checks it fetches nothing else.)
+- The snapshot is kept in your Home Assistant user profile, so it's in your backups too, and you can download a copy.
+- Every move can be undone. The one thing undo can't bring back is a SmartThings entity the card removed to free its
+  name, and it only removes ones SmartThings has stopped providing.
+
+## Questions
+
+**Do I keep my history?**
+Yes. Home Assistant keeps history and long-term statistics under the entity ID, and the new entity takes over that ID,
+so its graphs carry on from the old ones. Your log will show a line like *Cannot migrate history for entity_id ...
+because the new entity_id is already in use*. That's expected: it means the old history stayed where it was. If the new
+device reports in a different kind of unit, the card warns you before the move.
+
+**Do I have to remove the device from SmartThings first?**
+Yes. A Zigbee or Z-Wave device can only be on one network. A Matter device can be on both, so share it to Home Assistant
+first, then remove it from SmartThings. The card waits until SmartThings has let go of it, so SmartThings doesn't add it
+back as a copy.
+
+**I've already removed some devices from SmartThings. Can it still help?**
+Only with the ones still there when you take the snapshot. When you remove a device from SmartThings, Home Assistant
+deletes it too. So take the snapshot first.
+
+**It's after 15 December and I didn't take a snapshot.**
+Don't delete the SmartThings integration yet. Home Assistant keeps its devices and entities after it stops working, so
+the card can still take a snapshot. It just can't ask SmartThings how each device connects, so you'll pick more of them
+yourself.
+
+**I'm paying for the Developer Plan.**
+Then you don't need this, unless you want your devices to work without the cloud.
+
+**Was it made with AI?**
+Yes. Lifeboat Labs built it with help from Claude, an AI made by Anthropic. It's checked by unit tests and a browser
+test, run against a pretend Home Assistant written from Home Assistant's own source code (`tests/`).
+
+## How it works
+
+One JavaScript file, no build step, no dependencies: `done-with-smartthings.js`. It uses Home Assistant's own commands,
+the same ones its settings pages use:
+
+- reading: `config/device_registry/list`, `config/entity_registry/list` and `get_entries`, `config_entries/get`,
+  `search/related`, the automation, script and scene config, and the SmartThings config entry's diagnostics
+- the snapshot and the record of moves: `frontend/set_user_data` (your user profile)
+- moving: `config/entity_registry/remove` for SmartThings leftovers, `config/entity_registry/update` with `new_entity_id`,
+  `config/device_registry/update`, `homeassistant/expose_entity`, and saving automation and script configs with the
+  old device and entity registry ids replaced
+
+The order matters for history: the old SmartThings entity is removed (not renamed), so its history stays under the
+entity ID, and the recorder won't move the new entity's few minutes of history onto a name that already has some.
+
+Tests: `node tests/unit.test.js` (no dependencies) and `python3 tests/e2e.py` (Playwright and Chrome).
+
+## Sources
+
+Checked on 28 November 2026.
+
+- SmartThings: [Changes to the SmartThings integration for Home Assistant](https://community.smartthings.com/t/changes-to-the-smartthings-integration-for-home-assistant-what-s-happening-and-what-you-need-to-do/311942)
+- Home Assistant: [2026.11 release notes](https://www.home-assistant.io/blog/2026/11/04/release-202611/) and the [Marketplace](https://www.home-assistant.io/integrations/marketplace/)
+- Moving devices: [ZHA](https://www.home-assistant.io/integrations/zha/), [Zigbee2MQTT](https://www.zigbee2mqtt.io/guide/usage/pairing_devices.html),
+  [Z-Wave JS](https://www.home-assistant.io/integrations/zwave_js/), [Matter](https://www.home-assistant.io/integrations/matter/),
+  [Samsung Smart TV](https://www.home-assistant.io/integrations/samsungtv/)
+
+---
+
+Part of [Lifeboat Labs](https://lifeboatlabs.github.io): free, open-source tools for when something you rely on shuts down.
+Not made by, or connected with, Samsung, SmartThings, Home Assistant or the Open Home Foundation. MIT licence.

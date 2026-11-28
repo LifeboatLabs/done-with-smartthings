@@ -1239,10 +1239,10 @@
     _header() {
       const days = core.daysLeft(new Date());
       let line;
-      if (days > 1) line = `<strong>${days} days left</strong><small>SmartThings stops working in Home Assistant after 15 December 2026</small>`;
-      else if (days === 1) line = '<strong>1 day left</strong><small>SmartThings stops working in Home Assistant after tomorrow</small>';
-      else if (days === 0) line = '<strong>Last day</strong><small>SmartThings stops working in Home Assistant after today</small>';
-      else line = '<strong>SmartThings has stopped</strong><small>Without the paid plan, it no longer works in Home Assistant. You can still move your devices.</small>';
+      if (days > 1) line = `<strong>${days} days left</strong><small>SmartThings’ free connection to Home Assistant ends after 15 December 2026</small>`;
+      else if (days === 1) line = '<strong>1 day left</strong><small>SmartThings’ free connection to Home Assistant ends after tomorrow</small>';
+      else if (days === 0) line = '<strong>Last day</strong><small>SmartThings’ free connection to Home Assistant ends after today</small>';
+      else line = '<strong>The free connection has ended</strong><small>Without the paid plan, SmartThings no longer works in Home Assistant. You can still move your devices.</small>';
       return `<div class="top"><h1>Done With SmartThings</h1>
         <div class="when"><div class="date" aria-hidden="true"><b>DEC</b><span>15</span></div>${line}</div></div>
         <p class="intro">After 15 December 2026, SmartThings only works in Home Assistant with its paid Developer Plan.

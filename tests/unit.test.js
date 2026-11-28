@@ -348,6 +348,17 @@ test('an undo that stops part way can carry on from where it stopped', async () 
   assert.ok(JSON.stringify(s.ha.configs.automation['1700000000002']).includes(s.ids.kettle.device.id));
 });
 
+test('after the cutoff, unavailable SmartThings entities count as leftovers even before a restart', () => {
+  const live = { entries: [{ entry_id: 'st', domain: 'smartthings', state: 'loaded' }],
+    states: { 'switch.kettle': { state: 'unavailable', attributes: {} }, 'switch.lamp': { state: 'on', attributes: {} } } };
+  const kettle = { entity_id: 'switch.kettle', config_entry_id: 'st' };
+  assert.strictEqual(core.isLeftover(kettle, live, new Date(2026, 11, 10)), false, 'before the cutoff it may only be offline');
+  assert.strictEqual(core.isLeftover(kettle, live, new Date(2026, 11, 16)), true);
+  assert.strictEqual(core.isLeftover({ entity_id: 'switch.lamp', config_entry_id: 'st' }, live, new Date(2026, 11, 16)), false, 'still working: SmartThings has it');
+  live.entries[0].state = 'setup_error';
+  assert.strictEqual(core.isLeftover(kettle, live, new Date(2026, 11, 10)), true);
+});
+
 test('a name another entity already uses stops the move', async () => {
   const s = scenario();
   const snap = await snapshotOf(s);
@@ -388,15 +399,112 @@ test('a move that fails half way can be undone', async () => {
     { entity_id: 'switch.sonoff', original_name: null, state: 'off' },
     { entity_id: 'sensor.sonoff_power', original_name: 'Power', device_class: 'power', unit: 'W', state_class: 'measurement', state: '0' }]);
   const { plan } = await moveIt(s, snap, group, z.device.id);
-  const realRest = s.ha.rest.bind(s.ha);
-  s.ha.rest = (method, p, body) => (method === 'POST' ? Promise.reject({ body: { message: 'Message malformed: invalid trigger' } }) : realRest(method, p, body));
+  const realWs = s.ha.ws.bind(s.ha);
+  s.ha.ws = (m) => (m.type === 'config/device_registry/update' ? Promise.reject({ code: 'home_assistant_error', message: 'Device is busy' }) : realWs(m));
   const result = await core.run(s.ha.api(), plan.steps);
   assert.strictEqual(result.ok, false);
-  assert.strictEqual(result.failed.error, 'Message malformed: invalid trigger');
+  assert.strictEqual(result.failed.error, 'Device is busy');
   assert.ok(reg(s.ha, 'switch.kettle'), 'the steps before it were done');
+  s.ha.ws = realWs;
   const back = await core.run(s.ha.api(), core.undoSteps(result.done));
   assert.ok(back.ok);
   assert.ok(reg(s.ha, 'switch.sonoff') && !reg(s.ha, 'switch.kettle'));
+});
+
+test('an automation Home Assistant won\u2019t take is reported, and the move carries on', async () => {
+  const s = scenario();
+  const snap = await snapshotOf(s);
+  const group = groupFor(snap, s.ids.kettle.device);
+  s.ha.removeDevice(s.ids.kettle.device.id);
+  const z = pair(s.ha, s.zha, { name: 'SONOFF', connections: [['zigbee', '00:12:4b:00:22:33:44:55']] }, [
+    { entity_id: 'switch.sonoff', original_name: null, state: 'off' },
+    { entity_id: 'sensor.sonoff_power', original_name: 'Power', device_class: 'power', unit: 'W', state_class: 'measurement', state: '0' }]);
+  const { plan, target } = await moveIt(s, snap, group, z.device.id);
+  const realRest = s.ha.rest.bind(s.ha);
+  s.ha.rest = (method, p, body) => (method === 'POST' ? Promise.reject({ body: { message: 'Message malformed: invalid trigger' } }) : realRest(method, p, body));
+  const result = await core.run(s.ha.api(), plan.steps);
+  assert.strictEqual(result.ok, true);
+  assert.deepStrictEqual(result.skipped.map((x) => [x.name, x.error]), [['Kettle off when boiled', 'Message malformed: invalid trigger']]);
+  assert.strictEqual(reg(s.ha, 'switch.kettle').device_id, z.device.id);
+  const record = core.moveRecord(group, target, plan, result, NOW);
+  assert.strictEqual(record.ok, true);
+  assert.strictEqual(record.skipped.length, 1);
+});
+
+test('an automation using two SmartThings devices waits, then both are fixed at once', async () => {
+  const s = scenario();
+  const kettle = s.ids.kettle.device;
+  const lamp = s.ids.lamp.device;
+  s.ha.addAutomation('1700000000009', 'Lamp on with the kettle', {
+    triggers: [{ trigger: 'device', device_id: kettle.id, entity_id: s.uuid('switch.kettle'), domain: 'switch', type: 'turned_on' }],
+    actions: [{ device_id: lamp.id, entity_id: s.uuid('light.desk_lamp'), domain: 'light', type: 'turn_on' }],
+  });
+  const snap = await snapshotOf(s);
+  s.ha.removeDevice(kettle.id);
+  s.ha.removeDevice(lamp.id);
+  const z = pair(s.ha, s.zha, { name: 'SONOFF', connections: [['zigbee', '00:12:4b:00:22:33:44:55']] }, [
+    { entity_id: 'switch.sonoff', original_name: null, state: 'off' },
+    { entity_id: 'sensor.sonoff_power', original_name: 'Power', device_class: 'power', unit: 'W', state_class: 'measurement', state: '0' }]);
+  const first = await moveIt(s, snap, groupFor(snap, kettle), z.device.id);
+  assert.ok(first.plan.ok, first.plan.blockers.join(' '));
+  assert.deepStrictEqual(first.plan.waiting.map((w) => [w.name, w.waitingFor]), [['Lamp on with the kettle', ['Desk lamp']]]);
+  assert.ok(!first.plan.updates.some((u) => u.name === 'Lamp on with the kettle'), 'Home Assistant would refuse it now');
+  const r1 = await first.run();
+  assert.ok(r1.ok && r1.skipped.length === 0, JSON.stringify(r1.skipped));
+  const moves = [core.moveRecord(groupFor(snap, kettle), first.target, first.plan, r1, NOW)];
+  const m = pair(s.ha, s.matter, { name: 'Nanoleaf bulb', serial_number: 'NL-SN-0042' }, [{ entity_id: 'light.nanoleaf_bulb', original_name: null, state: 'on' }]);
+  const second = await moveIt(s, snap, groupFor(snap, lamp), m.device.id, moves);
+  assert.deepStrictEqual(second.plan.waiting, []);
+  assert.ok(second.plan.updates.some((u) => u.name === 'Lamp on with the kettle'));
+  assert.ok((await second.run()).ok);
+  const auto = s.ha.configs.automation['1700000000009'];
+  assert.strictEqual(auto.triggers[0].device_id, z.device.id);
+  assert.strictEqual(auto.triggers[0].entity_id, reg(s.ha, 'switch.kettle').id);
+  assert.strictEqual(auto.actions[0].device_id, m.device.id);
+  assert.strictEqual(auto.actions[0].entity_id, reg(s.ha, 'light.desk_lamp').id);
+});
+
+test('an automation using an old entity that has no match is left for you to change', async () => {
+  const s = scenario();
+  const snap = await snapshotOf(s);
+  s.ha.removeDevice(s.ids.kettle.device.id);
+  const z = pair(s.ha, s.zha, { name: 'SONOFF', connections: [['zigbee', '00:12:4b:00:22:33:44:55']] }, [
+    { entity_id: 'switch.sonoff', original_name: null, state: 'off' }]);
+  const { plan } = await moveIt(s, snap, groupFor(snap, s.ids.kettle.device), z.device.id);
+  assert.deepStrictEqual(plan.waiting.map((w) => [w.name, w.waitingFor]), [['Kettle off when boiled', []]]);
+  assert.deepStrictEqual(plan.breaks.map((b) => [b.name, b.lost]), [['Kettle off when boiled', ['sensor.kettle_power']]]);
+});
+
+test('names from before 2026.11 lose the device name in front, as Home Assistant\u2019s own update does', async () => {
+  assert.strictEqual(core.stripPrefix('Kettle plug Power', 'Kettle plug'), 'Power');
+  assert.strictEqual(core.stripPrefix('kettle plug power', 'Kettle plug'), 'Power');
+  assert.strictEqual(core.stripPrefix('Kettle plug - iPhone', 'Kettle plug'), 'iPhone');
+  assert.strictEqual(core.stripPrefix('Kettle plug', 'Kettle plug'), '');
+  assert.strictEqual(core.stripPrefix('Kettle plugs', 'Kettle plug'), null);
+  assert.strictEqual(core.stripPrefix('Lamp', 'Kettle plug'), null);
+  const head = { name: 'Kettle plug', name_by_user: null };
+  const o = { name: 'Kettle plug Power', aliases: ['Kettle'], area_id: null };
+  assert.deepStrictEqual(core.namesFor(o, head, '2026.10.2', '2026.12.0'), { name: 'Power', aliases: [null, 'Kettle'] });
+  assert.deepStrictEqual(core.namesFor(o, head, '2026.12.0', '2026.12.1'), { name: 'Kettle plug Power', aliases: ['Kettle'] }, 'same version: as it was');
+  assert.deepStrictEqual(core.namesFor({ ...o, area_id: 'kitchen' }, head, '2026.10.2', '2026.12.0').name, 'Kettle plug Power', 'Home Assistant keeps names of entities with their own room');
+  // the whole move, with a snapshot from 2026.10
+  const s = scenario();
+  const snap = await core.takeSnapshot(s.ha.api(), NOW, '2026.10.2');
+  const power = snap.entities.find((e) => e.entity_id === 'sensor.kettle_power');
+  power.name = 'Kettle plug Watts';
+  s.ha.removeDevice(s.ids.kettle.device.id);
+  const z = pair(s.ha, s.zha, { name: 'SONOFF', connections: [['zigbee', '00:12:4b:00:22:33:44:55']] }, [
+    { entity_id: 'switch.sonoff', original_name: null, state: 'off' },
+    { entity_id: 'sensor.sonoff_power', original_name: 'Power', device_class: 'power', unit: 'W', state_class: 'measurement', state: '0' }]);
+  const group = groupFor(snap, s.ids.kettle.device);
+  const api = s.ha.api();
+  const live = await core.readLive(api);
+  const ext = await core.extended(api, live.entities.filter((e) => e.device_id === z.device.id).map((e) => e.entity_id));
+  const pairs = core.matchEntities(core.groupEntities(snap, group.ids), core.newEntities(live, ext, z.device.id));
+  const { plan } = await core.prepareMove(api, snap, group, z.device.id, pairs, [], '2026.12.0');
+  assert.ok((await core.run(api, plan.steps)).ok);
+  assert.strictEqual(reg(s.ha, 'sensor.kettle_power').name, 'Watts');
+  assert.deepStrictEqual(reg(s.ha, 'switch.kettle').aliases, ['Kettle', null], 'already had the computed name: as it was');
 });
 
 test('parts of a SmartThings device move with it', () => {

@@ -1,5 +1,5 @@
 /*
- * Done With SmartThings 0.1.0
+ * Done With SmartThings 0.1.1
  * A Home Assistant dashboard card that moves SmartThings devices to Home Assistant's own
  * Zigbee, Z-Wave and Matter, and keeps their names, rooms, entity IDs, history and automations.
  *
@@ -13,7 +13,7 @@
   'use strict';
 
   const core = {};
-  core.VERSION = '0.1.0';
+  core.VERSION = '0.1.1';
   core.DOMAIN = 'smartthings';
   core.CUTOFF = [2026, 12, 15]; // the old SmartThings connection stops working after this day
   core.STORE_KEY = 'done_with_smartthings';
@@ -177,11 +177,41 @@
   core.entriesOf = (device) => (device.config_entry_id ? [device.config_entry_id] : device.config_entries || []);
 
   // Home Assistant versions look like 2026.11.3, 2026.12.0b1 or 2026.12.0.dev20261120.
-  core.haTooOld = function (version) {
+  core.haVersion = function (version) {
     const m = /^(\d{4})\.(\d{1,2})/.exec(String(version || ''));
-    if (!m) return false; // can't tell, so don't stand in the way
-    const [y, mo] = core.MIN_HA;
-    return Number(m[1]) < y || (Number(m[1]) === y && Number(m[2]) < mo);
+    return m ? Number(m[1]) * 100 + Number(m[2]) : null;
+  };
+  core.haTooOld = function (version) {
+    const v = core.haVersion(version);
+    return v != null && v < core.MIN_HA[0] * 100 + core.MIN_HA[1]; // can't tell: don't stand in the way
+  };
+
+  // From 2026.11, an entity name you set no longer starts with the device's name: Home Assistant
+  // adds that itself. Its update took the device name off the front of names, and put the entity's
+  // own name first in its voice aliases (as null). A snapshot from before then gets the same.
+  core.NAMES_2026_11 = 202611;
+  core.stripPrefix = function (name, prefix) {
+    if (!name || !prefix) return null;
+    if (name.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) return null;
+    const rest = name.slice(prefix.length).replace(/^[ \-:]+/, '');
+    if (!rest) return '';
+    if (rest.length === name.length - prefix.length) return null; // no space or dash after it
+    const first = rest.split(' ')[0];
+    return first !== first.toLowerCase() ? rest : rest[0].toUpperCase() + rest.slice(1);
+  };
+  core.namesFor = function (o, head, fromVersion, toVersion) {
+    let name = o.name;
+    let aliases = o.aliases || [];
+    const from = core.haVersion(fromVersion);
+    const to = core.haVersion(toVersion);
+    if (from != null && to != null && from < core.NAMES_2026_11 && to >= core.NAMES_2026_11) {
+      if (name && !o.area_id) {
+        const stripped = core.stripPrefix(name, head.name_by_user || head.name);
+        if (stripped !== null) name = stripped;
+      }
+      if (aliases.length && !aliases.includes(null)) aliases = [null, ...aliases];
+    }
+    return { name, aliases };
   };
 
   core.errorText = function (err) {
@@ -577,11 +607,14 @@
 
   // A SmartThings entity that's still in Home Assistant's list but no longer working there
   // (the device was removed from SmartThings, or the integration has stopped).
-  core.isLeftover = function (entity, live) {
+  // After the cutoff, SmartThings can still look loaded until Home Assistant restarts, with its
+  // entities unavailable: those are leftovers too.
+  core.isLeftover = function (entity, live, now) {
     const entry = live.entries.find((e) => e.entry_id === entity.config_entry_id);
     if (!entry || entry.state !== 'loaded') return true;
     const state = live.states[entity.entity_id];
-    return Boolean(state && state.attributes && state.attributes.restored);
+    if (state && state.attributes && state.attributes.restored) return true;
+    return Boolean(now && core.daysLeft(now) < 0 && state && state.state === 'unavailable');
   };
 
   // Replace old device and entity registry ids anywhere in an automation, script or scene.
@@ -622,7 +655,7 @@
 
   // Work out every change, before anything is changed. Nothing here talks to Home Assistant.
   core.planMove = function (input) {
-    const { snapshot, group, target, live, ext, pairs, configs, moves } = input;
+    const { snapshot, group, target, live, ext, pairs, configs, moves, haVersion, now } = input;
     const blockers = [];
     const warnings = [];
     const steps = [];
@@ -655,7 +688,7 @@
       const holder = liveByEntityId.get(o.entity_id);
       if (holder && holder.id !== n.id) {
         if (holder.platform === core.DOMAIN) {
-          if (core.isLeftover(holder, live)) removals.push(holder);
+          if (core.isLeftover(holder, live, now)) removals.push(holder);
           else stillThere = true;
         } else {
           blockers.push(`${o.entity_id} is already used by another entity. Rename that one first, or don’t move this one.`);
@@ -664,7 +697,7 @@
       moved.push({ o, n, x: ext[n.entity_id] || {} });
     }
     if (stillThere) {
-      blockers.push(`SmartThings still has “${core.deviceName(head)}”. Remove it in the SmartThings app first (it goes from Home Assistant too), then come back.`);
+      blockers.push(`SmartThings still has “${core.deviceName(head)}”. Remove it in the SmartThings app first (it goes from Home Assistant too), then come back. If SmartThings has already stopped working for you, restart Home Assistant and try again.`);
     }
     if (!moved.length) blockers.push('None of the entities are paired up, so there’s nothing to move.');
 
@@ -679,13 +712,14 @@
     for (const { o, n, x } of moved) {
       const upd = { type: 'config/entity_registry/update', entity_id: n.entity_id };
       const undo = { type: 'config/entity_registry/update', entity_id: o.entity_id };
+      const names = core.namesFor(o, head, snapshot.ha, haVersion);
       if (n.entity_id !== o.entity_id) { upd.new_entity_id = o.entity_id; undo.new_entity_id = n.entity_id; }
-      if (o.name != null && o.name !== n.name) { upd.name = o.name; undo.name = n.name != null ? n.name : null; }
+      if (names.name != null && names.name !== n.name) { upd.name = names.name; undo.name = n.name != null ? n.name : null; }
       if (o.icon != null && o.icon !== n.icon) { upd.icon = o.icon; undo.icon = n.icon != null ? n.icon : null; }
       if (o.area_id && o.area_id !== n.area_id) { upd.area_id = o.area_id; undo.area_id = n.area_id || null; }
       const labels = uniq([...(n.labels || []), ...(o.labels || [])]);
       if (labels.length !== (n.labels || []).length) { upd.labels = labels; undo.labels = n.labels || []; }
-      if ((o.aliases || []).some((a) => a != null)) { upd.aliases = o.aliases; undo.aliases = x.aliases || []; }
+      if (names.aliases.some((a) => a != null)) { upd.aliases = names.aliases; undo.aliases = x.aliases || []; }
       if (o.hidden_by === 'user' && !n.hidden_by) { upd.hidden_by = 'user'; undo.hidden_by = null; }
       if (n.disabled_by && !o.disabled_by) { upd.disabled_by = null; undo.disabled_by = 'user'; }
       const sensorOld = (o.options && o.options.sensor) || {};
@@ -735,15 +769,30 @@
     steps.push(...extras);
 
     // Automations, scripts and scenes that point at the device itself (not just its entities)
-    // keep working once those ids point at the new device.
+    // keep working once those ids point at the new device. Moves done before count too: an
+    // automation that also used another SmartThings device gets both fixed at once.
+    const own = {};
+    for (const id of group.ids) own[id] = target.id;
+    for (const { o, n } of moved) own[o.id] = n.id;
     const map = {};
-    for (const id of group.ids) map[id] = target.id;
-    for (const { o, n } of moved) map[o.id] = n.id;
+    for (const m of core.activeMoves(moves)) if (m.ok && m.map && m.group !== group.id) Object.assign(map, m.map);
+    Object.assign(map, own);
+    // Home Assistant won't save an automation that names a device or entity it doesn't have. So
+    // one that still names a SmartThings device that's gone (and not moved yet) has to wait.
+    const liveDevices = new Set(live.devices.map((d) => d.id));
+    const liveEntities = new Set(live.entities.map((e) => e.id));
+    const goneDevice = {};
+    for (const d of snapshot.devices) if (!liveDevices.has(d.id) && !(d.id in map)) goneDevice[d.id] = d;
+    for (const e of snapshot.entities) {
+      const d = snapshot.devices.find((x) => x.id === e.device_id);
+      if (d && !liveEntities.has(e.id) && !(e.id in map)) goneDevice[e.id] = d;
+    }
     const unmatchedIds = unmatched.map((e) => e.id);
     const unmatchedEntityIds = unmatched.map((e) => e.entity_id);
     const updates = [];
     const handEdits = [];
     const breaks = [];
+    const waiting = [];
     for (const c of configs) {
       const body = c.config || c.yaml;
       const lost = body ? core.mentions(body, unmatchedIds.concat(unmatchedEntityIds)) : [];
@@ -754,14 +803,21 @@
         if (!c.yaml || core.mentions(c.yaml, Object.keys(map)).length) handEdits.push(c);
         continue;
       }
-      const hits = core.mentions(c.config, Object.keys(map));
+      const hits = core.mentions(c.config, Object.keys(own));
       if (!hits.length) continue;
       const { value } = core.rewrite(c.config, map);
+      const stale = core.mentions(value, Object.keys(goneDevice));
+      if (stale.length) {
+        const others = uniq(stale.map((id) => goneDevice[id]).filter((d) => !group.ids.includes(d.id)).map((d) => core.deviceName(d)));
+        waiting.push({ kind: c.kind, id: c.id, name: c.name, waitingFor: others });
+        continue;
+      }
       updates.push({
         label: `Update the ${c.kind} “${c.name}”`,
         call: { rest: { method: 'POST', path: core.configPath(c), body: value } },
         undo: { rest: { method: 'POST', path: core.configPath(c), body: clone(c.config) } },
         ref: { kind: c.kind, id: c.id, name: c.name },
+        soft: true, // if Home Assistant won't take it, say so and carry on with the move
       });
     }
     steps.push(...updates);
@@ -771,7 +827,7 @@
       moved: moved.map(({ o, n }) => ({ from: o.entity_id, to: n.entity_id, oldId: o.id, newId: n.id })),
       unmatched: unmatched.map((e) => e.entity_id), removals: removals.map((e) => e.entity_id),
       updates: updates.map((u) => u.ref), breaks: breaks.map((b) => ({ kind: b.kind, id: b.id, name: b.name, lost: b.lost })),
-      handEdits: uniq(handEdits.map((c) => c.name)),
+      handEdits: uniq(handEdits.map((c) => c.name)), waiting, map: own,
     };
   };
 
@@ -783,20 +839,27 @@
   };
 
   // Do the steps in order and stop at the first one that fails. What's done can be undone.
+  // A soft step (saving an automation) can fail without stopping the move: it's reported instead.
   core.run = async function (api, steps, onStep) {
     const done = [];
+    const skipped = [];
     for (let i = 0; i < steps.length; i++) {
       if (onStep) onStep(i, 'start');
       try {
         await core.call(api, steps[i].call);
       } catch (err) {
+        if (steps[i].soft) {
+          skipped.push({ index: i, label: steps[i].label, name: steps[i].ref ? steps[i].ref.name : steps[i].label, error: core.errorText(err) });
+          if (onStep) onStep(i, 'skip', err);
+          continue;
+        }
         if (onStep) onStep(i, 'fail', err);
-        return { ok: false, done, failed: { index: i, label: steps[i].label, error: core.errorText(err) } };
+        return { ok: false, done, skipped, failed: { index: i, label: steps[i].label, error: core.errorText(err) } };
       }
       done.push(steps[i]);
       if (onStep) onStep(i, 'ok');
     }
-    return { ok: true, done };
+    return { ok: true, done, skipped };
   };
 
   core.undoSteps = (done) => done
@@ -837,9 +900,9 @@
     return { live, target, ext, configs, news: core.newEntities(live, ext, target.id) };
   };
 
-  core.prepareMove = async function (api, snapshot, group, targetId, pairs, moves) {
+  core.prepareMove = async function (api, snapshot, group, targetId, pairs, moves, haVersion) {
     const g = await core.gatherMove(api, snapshot, group, targetId);
-    const plan = core.planMove({ snapshot, group, target: g.target, live: g.live, ext: g.ext, pairs, configs: g.configs, moves });
+    const plan = core.planMove({ snapshot, group, target: g.target, live: g.live, ext: g.ext, pairs, configs: g.configs, moves, haVersion });
     return { plan, live: g.live, target: g.target };
   };
 
@@ -853,8 +916,8 @@
   core.moveRecord = function (group, target, plan, result, now) {
     return {
       group: group.id, name: core.deviceName(group.device), target: target.id, targetName: core.deviceName(target),
-      at: now.toISOString(), moved: plan.moved, done: result.done, ok: result.ok,
-      failed: result.failed || null, undone: false,
+      at: now.toISOString(), moved: plan.moved, map: plan.map, done: result.done, ok: result.ok,
+      failed: result.failed || null, skipped: result.skipped || [], undone: false,
     };
   };
 
@@ -963,6 +1026,7 @@
     ol.progress li.doing::before { content: '◔'; color: var(--primary-color); }
     ol.progress li.ok::before { content: '✓'; color: var(--success-color, #43a047); }
     ol.progress li.fail::before { content: '✕'; color: var(--error-color, #db4437); }
+    ol.progress li.skip::before { content: '!'; color: var(--warning-color, #f9a825); font-weight: 700; }
     footer { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--divider-color); font-size: 0.85em; color: var(--secondary-text-color);
       display: flex; flex-wrap: wrap; gap: 4px 16px; }
     .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -1036,7 +1100,8 @@
     async _refresh() {
       if (this._s.busy) { this._soon(); return; }
       try { this._s.live = await core.readLive(this._api); } catch (err) { return; }
-      this._render();
+      // Don't redraw under someone who is reviewing or picking: it would close their list.
+      if (!this._s.review && !this._s.pick) this._render();
     }
 
     _groups() { return this._s.data && this._s.data.snapshot ? core.groups(this._s.data.snapshot) : []; }
@@ -1157,7 +1222,8 @@
       const r = this._s.review;
       const g = r.gathered;
       r.plan = core.planMove({ snapshot: this._s.data.snapshot, group: this._group(r.groupId), target: g.target, live: g.live,
-        ext: g.ext, pairs: r.pairs, configs: g.configs, moves: this._s.data.moves });
+        ext: g.ext, pairs: r.pairs, configs: g.configs, moves: this._s.data.moves, haVersion: this._hass.config && this._hass.config.version,
+        now: new Date() });
     }
 
     async _move() {
@@ -1189,7 +1255,8 @@
       this._s.busy = null;
       this._s.review = null;
       this._s.result = { groupId: group.id, ok: result.ok, failed: result.failed, moved: plan.moved.length,
-        updates: plan.updates.length, target: core.deviceName(r.gathered.target), saveError };
+        updates: plan.updates.length - (result.skipped || []).length, skipped: result.skipped || [],
+        target: core.deviceName(r.gathered.target), saveError };
       try { this._s.live = await core.readLive(this._api); } catch (err) { /* keep the last list */ }
       this._focus = 'result';
       this._render();
@@ -1442,6 +1509,11 @@
       if (plan.unmatched.length) notes.push(`Not moved, because nothing on the new device matches: ${plan.unmatched.map((x) => `<code>${esc(x)}</code>`).join(', ')}.`);
       for (const b of plan.breaks) notes.push(`“${esc(b.name)}” uses ${b.lost.map((x) => `<code>${esc(x)}</code>`).join(', ')}, which won’t move. Change it after the move.`);
       if (plan.handEdits.length) notes.push(`These are written in YAML, so the card can’t change them. If they use the device itself, point them at the new one: ${plan.handEdits.map((n) => `“${esc(n)}”`).join(', ')}.`);
+      for (const w of plan.waiting) {
+        notes.push(w.waitingFor.length
+          ? `“${esc(w.name)}” also uses ${w.waitingFor.map((n) => `“${esc(n)}”`).join(' and ')}, which ${w.waitingFor.length === 1 ? 'isn’t' : 'aren’t'} moved yet. The card updates it when you move ${w.waitingFor.length === 1 ? 'that one' : 'them'}.`
+          : `“${esc(w.name)}” uses an entity that won’t move, so Home Assistant won’t let the card save it. Change it by hand after the move.`);
+      }
       for (const w of plan.warnings) notes.push(esc(w));
       if (notes.length) out.push(`<div class="box warn"><p><strong>Check after the move</strong></p><ul class="list">${notes.map((n) => `<li>${n}</li>`).join('')}</ul></div>`);
       out.push(`<div class="buttons"><button class="primary" data-action="move" ${plan.ok && !moving ? '' : 'disabled'}>${moving ? 'Moving…' : 'Move it'}</button>
@@ -1462,6 +1534,10 @@
       } else {
         html = `<div class="box stop" tabindex="-1" data-focus="result"><p>The move stopped at “${esc(r.failed.label)}”: ${esc(r.failed.error)}.
           The steps before it were done. Undo puts them back.</p>`;
+      }
+      if (r.skipped && r.skipped.length) {
+        html += `<p>Home Assistant wouldn’t take the changes to ${r.skipped.map((x) => `“${esc(x.name)}” (${esc(x.error)})`).join(', ')}.
+          Open ${r.skipped.length === 1 ? 'it' : 'them'} and point ${r.skipped.length === 1 ? 'it' : 'them'} at the new device.</p>`;
       }
       if (r.saveError) html += `<p>The card couldn’t save its record of this move (${esc(r.saveError)}).</p>`;
       return html + `<div class="buttons"><button data-action="dismiss">OK</button></div></div>`;

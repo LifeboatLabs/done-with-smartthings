@@ -184,10 +184,11 @@ try:
           window.kit.realRest = real;
         }""")
         page.click('.panel >> button:has-text("Move it")')
-        page.wait_for_selector('text=The move stopped at')
+        page.wait_for_selector('text=Moved to “SONOFF S26R2ZB”')
         box = page.locator('[data-focus="result"]').inner_text()
-        check('K a failed step is explained', 'Message malformed: invalid trigger' in box and 'Undo puts them back' in box, box)
-        check('K the row says it stopped part way', page.locator('li.device:has-text("Kettle plug") .status').inner_text() == 'The move stopped part way')
+        check('K an automation Home Assistant won\'t take is reported, and the move goes on',
+              'wouldn’t take the changes to “Kettle off when boiled” (Message malformed: invalid trigger)' in box, box)
+        check('K the row shows it moved', page.locator('li.device:has-text("Kettle plug") .status').inner_text().startswith('Moved to SONOFF S26R2ZB'))
         page.evaluate('() => { window.kit.ha.rest = window.kit.realRest; }')
         page.click('li.device:has-text("Kettle plug") >> button:has-text("Undo")')
         page.wait_for_selector('li.device:has-text("Kettle plug") >> text=Undone.')

@@ -10,7 +10,7 @@ Z-Wave and Matter, and keeps their **names, rooms, entity IDs, history and autom
 
 <img src="images/card.png" alt="The card: a countdown to 15 December, a snapshot step, and a Zigbee motion sensor found on ZHA, with its entities paired up and a list of what will change" width="600">
 
-**This is a beta (version 0.1.0).** It's tested against a pretend Home Assistant built from Home Assistant's own code,
+**This is a beta (version 0.1.1).** It's tested against a pretend Home Assistant built from Home Assistant's own code,
 not yet on many real homes. Make a backup first, and please [tell us how it goes](https://github.com/LifeboatLabs/done-with-smartthings/issues).
 
 ## What it does

@@ -8,7 +8,9 @@ Z-Wave and Matter, and keeps their **names, rooms, entity IDs, history and autom
 
 [![Open in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=LifeboatLabs&repository=done-with-smartthings&category=plugin)
 
-<img src="images/card.png" alt="The card: a countdown to 15 December, a snapshot step, and a Zigbee motion sensor found on ZHA, with its entities paired up and a list of what will change" width="600">
+<img src="images/demo.gif" alt="A 30-second demo: take a snapshot, a motion sensor moved to Zigbee is spotted by its address, the card shows every change, then moves it and keeps its entity IDs" width="432">
+
+*Recorded on the test page with pretend devices (`tools/record-demo.py`).*
 
 **This is a beta (version 0.1.1).** It's tested against a pretend Home Assistant built from Home Assistant's own code,
 not yet on many real homes. Make a backup first, and please [tell us how it goes](https://github.com/LifeboatLabs/done-with-smartthings/issues).

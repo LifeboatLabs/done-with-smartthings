@@ -33,6 +33,7 @@ Dashboard repository. Part of Lifeboat Labs (https://lifeboatlabs.github.io).
 ## Tests
 `node tests/unit.test.js` and `python3 tests/e2e.py` (Playwright, Chrome at `/usr/bin/google-chrome` or `CHROME`;
 `SHOTS=folder` saves screenshots, `images/card.png` is `readme.png` from there). Run both before pushing.
+`python3 tools/record-demo.py` records the demo on the test page: `images/demo.gif` for the README and an MP4 for posts.
 
 ## Commits
 Author commits as `LifeboatLabs <361480394+LifeboatLabs@users.noreply.github.com>`.

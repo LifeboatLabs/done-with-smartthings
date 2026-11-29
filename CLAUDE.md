@@ -1,10 +1,10 @@
 # Done With SmartThings: notes for Claude
 
 A free Home Assistant dashboard card that moves SmartThings devices to Home Assistant's own Zigbee (ZHA, Zigbee2MQTT),
-Z-Wave JS and Matter,
-and Samsung appliances to LocalThings (a community integration), keeping names, rooms, entity IDs, history and automations. SmartThings stops working in Home
-Assistant after 15 December 2026 without its paid Developer Plan. Installed from the Marketplace (formerly HACS) as a
-Dashboard repository. Part of Lifeboat Labs (https://lifeboatlabs.github.io).
+Z-Wave JS and Matter, and Samsung appliances to LocalThings (a community integration), keeping names, rooms, entity IDs,
+history and automations. SmartThings stops working in Home Assistant after 15 December 2026 without its paid Developer
+Plan. Installed from the Marketplace (formerly HACS) as a Dashboard repository. Part of Lifeboat Labs
+(https://lifeboatlabs.github.io).
 
 ## Files
 - `done-with-smartthings.js`: everything, one file. `core` (no browser APIs, so `tests/unit.test.js` runs it in Node):

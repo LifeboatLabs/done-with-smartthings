@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const core = require('../done-with-smartthings.js');
-const { scenario, pair } = require('./fake-ha.js');
+const { scenario, pair, localThings } = require('./fake-ha.js');
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -177,7 +177,9 @@ test('Matter is found by serial number, a TV by its network address, Z-Wave by i
   assert.strictEqual(lock.status, 'found');
   assert.strictEqual(lock.match.device.id, w.device.id);
   assert.strictEqual(lock.match.sure, false, 'a model match is a guess, so the card asks');
-  assert.strictEqual(core.statusOf(groupFor(snap, s.ids.washer.device), live, []).status, 'stays');
+  // the washer isn't on LocalThings yet, so it waits; the virtual switch has nowhere to go
+  assert.strictEqual(core.statusOf(groupFor(snap, s.ids.washer.device), live, []).status, 'waiting');
+  assert.strictEqual(core.statusOf(groupFor(snap, s.ids.virtual.device), live, []).status, 'stays');
 });
 
 // ---------- pairing entities ----------
@@ -317,6 +319,44 @@ test('the move waits while SmartThings still has the device', async () => {
   const result = await again.run();
   assert.ok(result.ok);
   assert.strictEqual(s.ha.configs.script.leaving_home.sequence[0].target.device_id, w.device.id);
+});
+
+test('a Samsung appliance is found on LocalThings by its device ID, and waits for SmartThings to let go', async () => {
+  const s = scenario();
+  s.ids.washer.device.area_id = 'kitchen';
+  s.ha.addEntity(s.st, s.ids.washer.device, { entity_id: 'sensor.washer_machine_state', platform: 'smartthings', original_name: 'Machine state', state: 'stop' });
+  const snap = await snapshotOf(s);
+  const group = groupFor(snap, s.ids.washer.device);
+  assert.strictEqual(group.device.kind, 'appliance');
+  assert.ok(core.kind('appliance').moves);
+  // another appliance with its own ID isn't taken for the washer
+  localThings(s.ha, { id: 'b1d2c3e4-0000-4000-8000-000000000099', type: 'dryer', model: 'DV90T', host: '192.168.1.51' }, []);
+  assert.strictEqual(core.statusOf(group, await core.readLive(s.ha.api()), []).status, 'waiting');
+  // the washer, with the SmartThings ID in capitals: case doesn't matter
+  const lt = localThings(s.ha, { id: s.ids.washer.stId.toUpperCase(), type: 'washer', model: 'WW90T554DAW', host: '192.168.1.50' }, [
+    { entity_id: 'sensor.samsung_washer_ww90t554daw_machine_state', original_name: 'Machine state', state: 'stop' },
+  ]);
+  const st = core.statusOf(group, await core.readLive(s.ha.api()), []);
+  assert.strictEqual(st.status, 'found');
+  assert.strictEqual(st.match.how, 'id');
+  assert.strictEqual(st.match.device.id, lt.device.id);
+  // before 15 December SmartThings still has it: the card waits, and never says to remove it there
+  const { plan } = await moveIt(s, snap, group, lt.device.id);
+  assert.strictEqual(plan.ok, false);
+  const why = plan.blockers.join(' ');
+  assert.ok(why.includes('Keep it in the SmartThings app'), why);
+  assert.ok(!why.includes('Remove it in the SmartThings app'), why);
+  assert.ok(!s.ha.calls.some((c) => c.type && /update|remove/.test(c.type)), 'nothing was changed');
+  // once the free connection has ended, it moves: entity ID (so history), name and room
+  s.ha.stopIntegration('smartthings');
+  const again = await moveIt(s, snap, group, lt.device.id);
+  assert.ok(again.plan.ok, again.plan.blockers.join(' '));
+  const result = await again.run();
+  assert.ok(result.ok, JSON.stringify(result.failed));
+  assert.strictEqual(reg(s.ha, 'sensor.washer_machine_state').platform, 'localthings');
+  const dev = s.ha.devices.find((d) => d.id === lt.device.id);
+  assert.strictEqual(dev.name_by_user, 'Washer');
+  assert.strictEqual(dev.area_id, 'kitchen');
 });
 
 test('an undo that stops part way can carry on from where it stopped', async () => {

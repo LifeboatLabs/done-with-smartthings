@@ -5,7 +5,11 @@
   if (params.has('dark')) document.documentElement.classList.add('dark');
   const kit = window.FakeHAKit;
   const s = kit.scenario();
-  window.kit = { s, ha: s.ha, pair: (entry, device, entities) => kit.pair(s.ha, s[entry] || entry, device, entities) };
+  window.kit = {
+    s, ha: s.ha,
+    pair: (entry, device, entities) => kit.pair(s.ha, s[entry] || entry, device, entities),
+    localThings: (appliance, entities) => kit.localThings(s.ha, appliance, entities),
+  };
   const hass = s.ha.hass();
   hass.language = params.get('lang') || 'en-GB'; // a home in the UK
   hass.locale = { language: hass.language };

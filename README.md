@@ -4,7 +4,8 @@ After 15 December 2026, SmartThings only works in Home Assistant with its paid D
 even where the plan isn't sold ([what SmartThings said](https://community.smartthings.com/t/changes-to-the-smartthings-integration-for-home-assistant-what-s-happening-and-what-you-need-to-do/311942)).
 
 **Done With SmartThings** is a free Home Assistant card that helps you move your devices to Home Assistant's own Zigbee,
-Z-Wave and Matter, and keeps their **names, rooms, entity IDs, history and automations**.
+Z-Wave and Matter (and Samsung appliances to [LocalThings](https://github.com/mbillow/localthings)), and keeps their
+**names, rooms, entity IDs, history and automations**.
 
 [![Open in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=LifeboatLabs&repository=done-with-smartthings&category=plugin)
 
@@ -12,7 +13,7 @@ Z-Wave and Matter, and keeps their **names, rooms, entity IDs, history and autom
 
 *Recorded on the test page with pretend devices (`tools/record-demo.py`).*
 
-**This is a beta (version 0.1.1).** It's tested against a pretend Home Assistant built from Home Assistant's own code,
+**This is a beta (version 0.2.0).** It's tested against a pretend Home Assistant built from Home Assistant's own code,
 not yet on many real homes. Make a backup first, and please [tell us how it goes](https://github.com/LifeboatLabs/done-with-smartthings/issues).
 
 ## What it does
@@ -21,7 +22,8 @@ not yet on many real homes. Make a backup first, and please [tell us how it goes
    the automations, scripts and scenes that use them. It also asks SmartThings how each device connects (Zigbee, Z-Wave,
    Matter, a brand's cloud), which only works while SmartThings still does. Nothing in Home Assistant changes.
 2. **Finds each device again** once you've moved it: by its Zigbee address on ZHA or Zigbee2MQTT, by its serial number
-   on Matter, and by its network address for Samsung TVs. If it can't tell, you pick the device from a list.
+   on Matter, by its network address for Samsung TVs, and by its device ID for Samsung appliances on LocalThings when that's
+   the same as SmartThings'. If it can't tell, you pick the device from a list.
 3. **Moves it over**, after showing you every change:
    - the new entities take over the old entity IDs, so dashboards, automations, scripts, the energy dashboard and history carry on
    - the device gets its old name, room and labels
@@ -30,12 +32,19 @@ not yet on many real homes. Make a backup first, and please [tell us how it goes
 4. **Undoes it** if you change your mind.
 
 You still move each device yourself: remove it in the SmartThings app, then add it in Home Assistant. The card does
-everything around that: the renaming, the rooms and the automations.
+everything around that: the renaming, the rooms and the automations. Samsung appliances are different: keep them in the
+SmartThings app (see below).
 
 ## What it can't do
 
-- **Samsung appliances** (washers, fridges, ovens) only connect through Samsung's cloud. There's no local way to keep them
-  in Home Assistant without the Developer Plan.
+- **Samsung appliances can't move until SmartThings stops working in Home Assistant** after 15 December. Removing an
+  appliance from the SmartThings app resets its Wi-Fi, so it has to stay there, and SmartThings keeps it in Home
+  Assistant until the free connection ends. Add it to [LocalThings](https://github.com/mbillow/localthings) now: it's a
+  free integration in the Marketplace that runs most Samsung appliances from about 2022 on, and some older ones, over
+  your home network with no Samsung account. Both work side by side until the 15th, then the card moves the name, room
+  and entity IDs across. To move appliances sooner, move everything else first, then delete the SmartThings integration
+  in Home Assistant (that doesn't remove your appliances from SmartThings). Appliances LocalThings can't add yet need
+  the Developer Plan.
 - **Zigbee and Z-Wave need an adapter** plugged into Home Assistant (with ZHA, Zigbee2MQTT or Z-Wave JS set up).
 - **Entities with no match aren't moved.** Buttons often work differently on their new integration, so the card lists the
   automations to check.
@@ -82,7 +91,8 @@ device reports in a different kind of unit, the card warns you before the move.
 **Do I have to remove the device from SmartThings first?**
 Yes. A Zigbee or Z-Wave device can only be on one network. A Matter device can be on both, so share it to Home Assistant
 first, then remove it from SmartThings. The card waits until SmartThings has let go of it, so SmartThings doesn't add it
-back as a copy.
+back as a copy. Samsung appliances are the exception: keep them in the SmartThings app, because removing one resets its
+Wi-Fi (LocalThings explains this).
 
 **I've already removed some devices from SmartThings. Can it still help?**
 Only with the ones still there when you take the snapshot. When you remove a device from SmartThings, Home Assistant
@@ -119,13 +129,15 @@ Tests: `node tests/unit.test.js` (no dependencies) and `python3 tests/e2e.py` (P
 
 ## Sources
 
-Checked on 28 November 2026.
+Checked on 29 November 2026.
 
 - SmartThings: [Changes to the SmartThings integration for Home Assistant](https://community.smartthings.com/t/changes-to-the-smartthings-integration-for-home-assistant-what-s-happening-and-what-you-need-to-do/311942)
 - Home Assistant: [2026.11 release notes](https://www.home-assistant.io/blog/2026/11/04/release-202611/) and the [Marketplace](https://www.home-assistant.io/integrations/marketplace/)
 - Moving devices: [ZHA](https://www.home-assistant.io/integrations/zha/), [Zigbee2MQTT](https://www.zigbee2mqtt.io/guide/usage/pairing_devices.html),
   [Z-Wave JS](https://www.home-assistant.io/integrations/zwave_js/), [Matter](https://www.home-assistant.io/integrations/matter/),
   [Samsung Smart TV](https://www.home-assistant.io/integrations/samsungtv/)
+- Samsung appliances: [LocalThings](https://github.com/mbillow/localthings) (which appliances it runs, keeping them in
+  SmartThings, and its device ID being the SmartThings one on at least some appliances)
 
 ---
 

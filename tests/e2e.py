@@ -81,7 +81,10 @@ try:
         check('B it says when it was taken', 'Taken on 28 November 2026 at 14:02' in text, text[:600])
         check('B devices are sorted by kind', all(k in text for k in ['Zigbee devices (3 devices)', 'Z-Wave devices (1 device)', 'Matter devices (1 device)', 'Samsung TVs (1 device)', 'Samsung appliances (1 device)', 'Your SmartThings hub (1 device)']), text)
         check('B devices still in SmartThings say so', page.locator('li.device:has-text("Hallway motion") .status').inner_text() == 'Still in SmartThings')
-        check('B things that can\'t move say so', 'Nothing to move' in page.locator('li.device:has-text("Washer")').text_content())
+        check('B things that can\'t move say so', 'Nothing to move' in page.locator('li.device:has-text("Guest mode")').text_content())
+        appliances = page.locator('details[data-kind="appliance"]').text_content()
+        lt_link = page.locator('details[data-kind="appliance"] a:has-text("About LocalThings")').get_attribute('href')
+        check('B appliances point to LocalThings and say to keep them in SmartThings', 'Keep the appliance in the SmartThings app' in appliances and lt_link == 'https://github.com/mbillow/localthings', appliances)
         scenes = page.locator('details[data-kind="scenes"]').text_content()
         check('B SmartThings scenes are listed, to make again', 'Good night' in scenes and 'Samsung’s cloud' in scenes, scenes)
         with page.expect_download() as dl:
@@ -113,7 +116,7 @@ try:
         check('C focus moves to the review', focused and focused.startswith('Move “Hallway motion”'), focused)
         shot(page, 'review.png')
         if SHOTS:  # a shorter picture for the README: just the first kind open
-            page.evaluate("""() => { const c = window.kit.card; c._s.open = { zwave: false, matter: false, tv: false }; c._render(); }""")
+            page.evaluate("""() => { const c = window.kit.card; c._s.open = { zwave: false, matter: false, tv: false, appliance: false }; c._render(); }""")
             page.locator('done-with-smartthings-card').screenshot(path=os.path.join(SHOTS, 'readme.png'))
             page.evaluate("""() => { const c = window.kit.card; c._s.open = {}; c._render(); }""")
         page.click('button:has-text("Move it")')
@@ -127,7 +130,7 @@ try:
         status = page.locator('li.device:has-text("Hallway motion") .status').inner_text()
         check('D the device shows as moved', status == 'Moved to LUMI lumi.sensor_motion.aq2 on 28 November 2026', status)
         check('D the move is remembered', page.evaluate('() => window.kit.ha.userData.done_with_smartthings.moves.length') == 1)
-        check('D the finish step counts it', '1 of 6 devices moved' in ' '.join(card_text(page).split()))
+        check('D the finish step counts it', '1 of 7 devices moved' in ' '.join(card_text(page).split()))
         page.click('button:has-text("OK")')
 
         # ---------- undo ----------
@@ -146,6 +149,19 @@ try:
         page.wait_for_selector('text=It can’t move yet')
         check('F it waits while SmartThings still has the device', 'SmartThings still has “Front door”' in page.locator('.panel').inner_text())
         check('F the Move button is off', page.locator('button:has-text("Move it")').is_disabled())
+        page.click('.panel >> button:has-text("Cancel")')
+
+        # ---------- a Samsung appliance on LocalThings ----------
+        page.evaluate("""() => {
+          const k = window.kit;
+          k.localThings({ id: k.s.ids.washer.stId, type: 'washer', model: 'WW90T554DAW', host: '192.168.1.50' }, [
+            { entity_id: 'sensor.samsung_washer_ww90t554daw_machine_state', original_name: 'Machine state', state: 'stop' }]);
+        }""")
+        page.wait_for_selector('li.device:has-text("Washer") >> text=Same device ID')
+        page.click('li.device:has-text("Washer") >> button:has-text("Review the move")')
+        page.wait_for_selector('text=It can’t move yet')
+        why = page.locator('.panel').inner_text()
+        check('F an appliance on LocalThings is found, and waits without being removed from SmartThings', 'Keep it in the SmartThings app' in why and 'Remove it in the SmartThings app' not in why, why)
         page.click('.panel >> button:has-text("Cancel")')
 
         # ---------- picking a device by hand ----------

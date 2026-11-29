@@ -454,7 +454,20 @@
     return { device: d, entities: out };
   }
 
-  const api = { FakeHA, scenario, pair };
+  // A Samsung appliance added with LocalThings (github.com/mbillow/localthings, 0.40), as its own code
+  // adds it: one config entry per appliance titled "Samsung <Type> (<IP address>)" (config_flow.py),
+  // and a device keyed on the appliance's own device ID, with its Wi-Fi MAC address when the
+  // appliance reports one, named "Samsung <Type> (<model>)" (coordinator.py, registry/identity.py).
+  function localThings(ha, { id, type, model, host, mac }, entities) {
+    const kind = type.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    const entry = ha.addEntry('localthings', `Samsung ${kind} (${host})`);
+    return pair(ha, entry, {
+      name: model ? `Samsung ${kind} (${model})` : `Samsung ${kind}`, manufacturer: 'Samsung', model: model || null,
+      identifiers: [['localthings', id]], connections: mac ? [['mac', mac]] : [],
+    }, entities);
+  }
+
+  const api = { FakeHA, scenario, pair, localThings };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.FakeHAKit = api;
 })(typeof window !== 'undefined' ? window : globalThis);

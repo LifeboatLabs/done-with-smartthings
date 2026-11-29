@@ -1,7 +1,8 @@
 /*
- * Done With SmartThings 0.1.1
+ * Done With SmartThings 0.2.0
  * A Home Assistant dashboard card that moves SmartThings devices to Home Assistant's own
- * Zigbee, Z-Wave and Matter, and keeps their names, rooms, entity IDs, history and automations.
+ * Zigbee, Z-Wave and Matter, and Samsung appliances to LocalThings, and keeps their names,
+ * rooms, entity IDs, history and automations.
  *
  * https://github.com/LifeboatLabs/done-with-smartthings
  * MIT licence. Made by Lifeboat Labs with help from Claude (an AI by Anthropic).
@@ -13,7 +14,7 @@
   'use strict';
 
   const core = {};
-  core.VERSION = '0.1.1';
+  core.VERSION = '0.2.0';
   core.DOMAIN = 'smartthings';
   core.CUTOFF = [2026, 12, 15]; // the old SmartThings connection stops working after this day
   core.STORE_KEY = 'done_with_smartthings';
@@ -31,6 +32,7 @@
     zwave: 'https://www.home-assistant.io/integrations/zwave_js/',
     matter: 'https://www.home-assistant.io/integrations/matter/',
     samsungtv: 'https://www.home-assistant.io/integrations/samsungtv/',
+    localthings: 'https://github.com/mbillow/localthings',
     integrations: 'https://www.home-assistant.io/integrations/',
     companion: 'https://companion.home-assistant.io/',
     toggle: 'https://www.home-assistant.io/integrations/input_boolean/',
@@ -105,12 +107,18 @@
       links: [['How to add a device with Z-Wave JS', 'zwave'], ['Find an integration', 'integrations']],
     },
     {
-      id: 'appliance', title: 'Samsung appliances', moves: false,
+      // LocalThings (github.com/mbillow/localthings) talks to the appliance on the home network.
+      // Its device ID is the appliance's own ID, which on at least some appliances is also the
+      // SmartThings device ID (its README says so), so the card can sometimes find it by itself.
+      id: 'appliance', title: 'Samsung appliances', moves: true,
       how: [
-        'These only connect through Samsung’s cloud, so there’s no local way to move them.',
-        'Keeping them in Home Assistant after 15 December needs SmartThings’ Developer Plan.',
+        'LocalThings, a free integration in the Marketplace (HACS), runs most Samsung appliances from about 2022 on, and some older ones, over your home network with no Samsung account. Install it, then add each appliance with its IP address (your router’s list of devices shows it).',
+        'Keep the appliance in the SmartThings app. Removing it there resets its Wi-Fi.',
+        'Come back here. The card spots it by its device ID when it can. If it doesn’t, pick it.',
+        'You can move it once the free SmartThings connection ends after 15 December. Until then, both work side by side.',
+        'Appliances LocalThings can’t add yet need SmartThings’ Developer Plan to stay in Home Assistant.',
       ],
-      links: [['What SmartThings said', 'notice']],
+      links: [['About LocalThings', 'localthings'], ['What SmartThings said', 'notice']],
     },
     {
       id: 'hub', title: 'Your SmartThings hub', moves: false,
@@ -135,6 +143,7 @@
     serial: 'Same serial number',
     mac: 'Same network address',
     zwave: 'Same Z-Wave model',
+    id: 'Same device ID',
     picked: 'You picked it',
   };
 
@@ -515,6 +524,8 @@
     const macs = core.macsOf(snapDevice);
     const zw = snapDevice.diag && snapDevice.diag.zwave;
     const z2m = ieee ? 'zigbee2mqtt_0x' + ieee.replace(/:/g, '') : null;
+    // LocalThings keys an appliance on its own device ID, which on some appliances is the SmartThings one.
+    const stId = snapDevice.kind === 'appliance' ? core.stIdOf(snapDevice) : null;
     for (const d of core.candidates(live, moves)) {
       let how = null;
       if (ieee && snapDevice.kind !== 'hub') {
@@ -524,6 +535,7 @@
       if (!how && serial) {
         if (d.serial_number === serial || (d.identifiers || []).some((p) => p[0] === 'matter' && p[1] === 'serial_' + serial)) how = 'serial';
       }
+      if (!how && stId && (d.identifiers || []).some((p) => p[0] === 'localthings' && String(p[1]).toLowerCase() === stId.toLowerCase())) how = 'id';
       if (!how && macs.length && core.macsOf(d).some((m) => macs.includes(m))) how = 'mac';
       if (!how && zw && zw.mfr != null && zw.type != null && zw.id != null) {
         const want = `-${zw.mfr}:${zw.type}:${zw.id}`;
@@ -696,7 +708,11 @@
       }
       moved.push({ o, n, x: ext[n.entity_id] || {} });
     }
-    if (stillThere) {
+    if (stillThere && head.kind === 'appliance') {
+      // Removing an appliance from SmartThings resets its Wi-Fi (LocalThings' README), so it has to
+      // stay there. It can move once SmartThings stops providing it in Home Assistant.
+      blockers.push(`SmartThings still has “${core.deviceName(head)}” in Home Assistant. Keep it in the SmartThings app: removing it there resets its Wi-Fi. You can move it once the free SmartThings connection ends after 15 December (if SmartThings still looks connected then, restart Home Assistant). To move it sooner, move everything else first, then delete the SmartThings integration in Home Assistant’s Settings > Devices & services. That doesn’t remove your appliances from SmartThings.`);
+    } else if (stillThere) {
       blockers.push(`SmartThings still has “${core.deviceName(head)}”. Remove it in the SmartThings app first (it goes from Home Assistant too), then come back. If SmartThings has already stopped working for you, restart Home Assistant and try again.`);
     }
     if (!moved.length) blockers.push('None of the entities are paired up, so there’s nothing to move.');
@@ -1122,7 +1138,7 @@
 
     _integration(device) {
       const domain = this._s.live ? core.entryDomain(this._s.live, device) : null;
-      const names = { zha: 'ZHA', mqtt: 'Zigbee2MQTT', zwave_js: 'Z-Wave JS', matter: 'Matter', samsungtv: 'Samsung Smart TV' };
+      const names = { zha: 'ZHA', mqtt: 'Zigbee2MQTT', zwave_js: 'Z-Wave JS', matter: 'Matter', samsungtv: 'Samsung Smart TV', localthings: 'LocalThings' };
       return names[domain] || domain || '';
     }
 

@@ -41,8 +41,9 @@ Plan. Installed from the Marketplace (formerly HACS) as a Dashboard repository. 
 - SmartThings' notice (`core.LINKS.notice`): dates, the Developer Plan.
 - SmartThings' personal tokens: SmartThings emailed that they stop working on 15 December 2026 without a paid plan.
   After that the save page can't read anything: say so on the page, or take it down.
-- Whether browsers can call `api.smartthings.com` (someone reported CORS errors from May 2026). Untested with a real
-  account when the save page was made: the first people to try it are the test.
+- Whether browsers can call `api.smartthings.com` (someone reported CORS errors from May 2026). First real test, 30 Nov
+  2026: a Reddit user (SAHorowitz) made a token with the scopes the page lists and it worked straight in the browser;
+  the JSON and CSV looked right to them. One account so far, so the page still says "not yet with many real accounts".
 - Home Assistant's Marketplace (2026.11): how custom repositories are added, whether releases are needed.
 - LocalThings (`core.LINKS.localthings`): which appliances it runs, whether its device ID is the SmartThings one, and
   its advice to keep appliances in SmartThings. `localThings()` in tests/fake-ha.js follows its 0.40 code.

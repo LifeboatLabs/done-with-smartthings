@@ -667,12 +667,78 @@ test('save page: it reads every page of devices, and a refused extra is noted, n
   assert.ok(save.problemText(403, 'devices').includes('paid plan'));
 });
 
-test('save page: it only follows SmartThings’ own next-page links', () => {
-  assert.strictEqual(save.nextUrl({ _links: { next: { href: 'https://api.smartthings.com/v1/devices?page=1' } } }), 'https://api.smartthings.com/v1/devices?page=1');
-  assert.strictEqual(save.nextUrl({ _links: { next: { href: 'https://evil.example/v1/devices' } } }), null);
-  assert.strictEqual(save.nextUrl({ _links: { next: { href: 'https://api.smartthings.com.evil.example/v1' } } }), null);
-  assert.strictEqual(save.nextUrl({ _links: { next: null } }), null);
+test('save page: next-page links are followed however they’re written, but only to SmartThings', () => {
+  const next = (href, current) => save.nextUrl({ _links: { next: href == null ? null : { href } } }, current || 'https://api.smartthings.com/v1/devices');
+  assert.strictEqual(next('https://api.smartthings.com/v1/devices?page=1'), 'https://api.smartthings.com/v1/devices?page=1');
+  assert.strictEqual(next('https://api.smartthings.com/devices?page=1'), 'https://api.smartthings.com/devices?page=1', 'without /v1');
+  assert.strictEqual(next('/v1/devices?page=1'), 'https://api.smartthings.com/v1/devices?page=1', 'relative to the server');
+  assert.strictEqual(next('devices?page=2', 'https://api.smartthings.com/v1/devices?page=1'), 'https://api.smartthings.com/v1/devices?page=2', 'relative to the page');
+  assert.strictEqual(next('https://evil.example/v1/devices'), null);
+  assert.strictEqual(next('https://api.smartthings.com.evil.example/v1'), null);
+  assert.strictEqual(next('http://api.smartthings.com/v1/devices?page=1'), null, 'never without https');
+  assert.strictEqual(next(null), null);
+  assert.strictEqual(next(''), null);
   assert.strictEqual(save.nextUrl({}), null);
+});
+
+test('save page: the request has the token, waits when asked to slow down, and doesn’t wait forever', async () => {
+  const calls = [];
+  const waits = [];
+  let n = 0;
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init });
+    if (n++ === 0) return { ok: false, status: 429, headers: { get: (h) => (h === 'Retry-After' ? '1' : null) }, text: async () => '' };
+    return { ok: true, status: 200, json: async () => ({ items: [1] }) };
+  };
+  const said = [];
+  const f = save.makeFetch(fetchImpl, 'test-token', { sleep: async (ms) => { waits.push(ms); }, say: (t) => said.push(t) });
+  assert.deepStrictEqual(await f('https://api.smartthings.com/v1/locations'), { items: [1] });
+  assert.deepStrictEqual(waits, [1000], 'it waited as long as SmartThings asked');
+  assert.ok(said[0].startsWith('SmartThings asked to slow down'), said[0]);
+  assert.strictEqual(calls[1].init.headers.Authorization, 'Bearer test-token');
+  assert.strictEqual(calls[1].init.credentials, 'omit');
+  assert.deepStrictEqual(Object.keys(calls[1].init.headers), ['Authorization'], 'no other headers, so nothing extra for SmartThings to refuse');
+  // an error answer keeps SmartThings' own words, for a bug report
+  const refuse = save.makeFetch(async () => ({ ok: false, status: 403, headers: { get: () => null }, text: async () => JSON.stringify({ error: { code: 'ForbiddenError', message: 'An API plan is required.' } }) }), 't');
+  await assert.rejects(refuse('https://api.smartthings.com/v1/locations'), (err) => err.status === 403 && err.detail === 'An API plan is required.');
+  const html = save.makeFetch(async () => ({ ok: false, status: 502, headers: { get: () => null }, text: async () => '<html>Bad gateway</html>' }), 't');
+  await assert.rejects(html('https://api.smartthings.com/v1/locations'), (err) => err.status === 502 && !err.detail);
+  // SmartThings never answers
+  const hang = save.makeFetch((url, init) => new Promise((resolve, reject) => {
+    init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+  }), 't', { timeoutMs: 20 });
+  await assert.rejects(hang('https://api.smartthings.com/v1/locations'), (err) => err.timeout === true);
+  // can't reach it at all: fetch's own TypeError comes through, for the page to offer the commands
+  const blocked = save.makeFetch(async () => { throw new TypeError('Failed to fetch'); }, 't');
+  await assert.rejects(blocked('https://api.smartthings.com/v1/locations'), (err) => err instanceof TypeError && err.network === true);
+});
+
+test('save page: what it tells people when something goes wrong', async () => {
+  const fail = async (fetchJson) => { try { await save.readAll(fetchJson); } catch (err) { return err; } return null; };
+  const status = (code, detail) => async () => { const e = new Error('x'); e.status = code; e.detail = detail; throw e; };
+  let err = await fail(status(403, 'An API plan is required.'));
+  assert.strictEqual(err.what, 'homes');
+  assert.strictEqual(save.failureText(err, true), 'SmartThings said this token can’t see your homes. Make a new token and tick the boxes that list and see Devices, Locations, Scenes and Rules. If you did, SmartThings may now need its paid plan for this. SmartThings said: “An API plan is required.”');
+  err = await fail(status(401));
+  assert.ok(save.failureText(err, true).startsWith('SmartThings didn’t accept the token.'));
+  err = await fail(status(402));
+  assert.strictEqual(save.failureText(err, true), 'SmartThings says this now needs its paid plan.');
+  err = await fail(status(503));
+  assert.ok(save.failureText(err, true).startsWith('SmartThings had a problem (error 503)'));
+  err = await fail(async () => ({ items: [], _links: {} }));
+  assert.ok(save.failureText(err, true).startsWith('SmartThings didn’t share any homes or devices with this token.'));
+  assert.strictEqual(save.failureText(new TypeError('Failed to fetch'), false), 'You seem to be offline. Connect to the internet, then try again.');
+  assert.strictEqual(save.failureText(Object.assign(new Error('x'), { timeout: true }), true), 'SmartThings didn’t answer in time. Wait a minute, then try again.');
+  // a next-page link back to the same page doesn't go round for ever
+  let calls = 0;
+  const loop = async (url) => { calls++; return url.endsWith('/locations') ? { items: [{ locationId: 'l', name: 'Home' }] } : url.includes('/devices') ? { items: [{ deviceId: 'd' + calls }], _links: { next: { href: url } } } : { items: [] }; };
+  const all = await save.readAll(loop);
+  assert.strictEqual(all.parts.devices.length, 1);
+  // next-page links without /v1 are followed too
+  const nov1 = await save.readAll(stFetch({ next: 'nov1' }));
+  assert.strictEqual(nov1.parts.devices.length, 11);
+  const rel = await save.readAll(stFetch({ next: 'relative' }));
+  assert.strictEqual(rel.parts.devices.length, 11);
 });
 
 test('save page: homes, rooms in order, and devices that aren’t in a room come last', () => {
@@ -724,16 +790,14 @@ test('save page: files from the page, Windows and Mac all open again', () => {
   assert.throws(() => save.readFile(JSON.stringify({ pages: [{}, {}] })), /no SmartThings devices/);
 });
 
-test('save page: the Mac commands save a file the page can open', async () => {
-  const { execFileSync, spawn } = require('child_process');
-  try { execFileSync('bash', ['--version']); execFileSync('curl', ['--version']); } catch (err) { console.log('     (skipped: needs bash and curl)'); return; }
+async function runMac(opts, token) {
+  const { spawn } = require('child_process');
   const os = require('os');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'st-mac-'));
   fs.mkdirSync(path.join(home, 'Desktop'));
-  const { server, base } = await fakeSt.serve({ forbid: ['scenes'] });
+  const { server, host } = await fakeSt.serve(opts);
   try {
-    const script = save.MAC.split(save.API).join(base);
-    assert.strictEqual(script, save.MAC.replace('https://api.smartthings.com/v1', base), 'the address appears once');
+    const script = save.MAC.split(save.HOST).join(host);
     const out = await new Promise((resolve, reject) => {
       const child = spawn('bash', ['-c', script], { env: { PATH: process.env.PATH, HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
       let text = '';
@@ -741,19 +805,49 @@ test('save page: the Mac commands save a file the page can open', async () => {
       child.stderr.on('data', (b) => { text += b; });
       child.on('error', reject);
       child.on('close', (code) => resolve({ code, text }));
-      child.stdin.end(fakeSt.TOKEN + '\n');
+      child.stdin.end(token + '\n');
     });
-    assert.strictEqual(out.code, 0, out.text);
-    assert.ok(out.text.includes('Saved to your Desktop'), out.text);
-    const saved = save.readFile(fs.readFileSync(path.join(home, 'Desktop', 'smartthings-setup.json'), 'utf8'));
-    assert.strictEqual(saved.devices.length, 11, 'both pages of devices');
-    assert.strictEqual(saved.rooms.length, 6);
-    assert.strictEqual(saved.rules.length, 1);
-    assert.strictEqual(saved.scenes.length, 0, 'refused scenes are left out, the rest still saved');
+    const file = path.join(home, 'Desktop', 'smartthings-setup.json');
+    out.file = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    return out;
   } finally {
     server.close();
     fs.rmSync(home, { recursive: true, force: true });
   }
+}
+
+test('save page: the Mac commands save a file the page can open', async () => {
+  const { execFileSync } = require('child_process');
+  try { execFileSync('bash', ['--version']); execFileSync('curl', ['--version']); } catch (err) { console.log('     (skipped: needs bash and curl)'); return; }
+  assert.strictEqual(save.MAC.split(save.HOST).length, 2, 'SmartThings’ address is written once, so the test can point it here');
+  for (const next of ['absolute', 'relative', 'nov1']) {
+    const out = await runMac({ forbid: ['scenes'], next }, '  Bearer ' + fakeSt.TOKEN + ' ');
+    assert.strictEqual(out.code, 0, out.text);
+    assert.ok(out.text.includes('Saved to your Desktop'), out.text);
+    const saved = save.readFile(out.file);
+    assert.strictEqual(saved.devices.length, 11, `both pages of devices (${next} links)`);
+    assert.strictEqual(saved.rooms.length, 6);
+    assert.strictEqual(saved.rules.length, 1);
+    assert.strictEqual(saved.scenes.length, 0, 'refused scenes are left out, the rest still saved');
+  }
+  const wrong = await runMac({}, 'wrong-token');
+  assert.ok(wrong.text.includes('SmartThings didn\'t accept the token'), wrong.text);
+  assert.ok(!wrong.text.includes('Saved to your Desktop'), wrong.text);
+  assert.strictEqual(wrong.file, null, 'nothing saved with a wrong token');
+});
+
+test('save page: the Windows commands', () => {
+  const w = save.WINDOWS;
+  assert.strictEqual(w.split(save.HOST).length, 2, 'SmartThings’ address is written once');
+  assert.ok(w.includes('[Net.SecurityProtocolType]::Tls12'), 'older Windows PowerShell can reach SmartThings');
+  const calls = w.match(/Invoke-RestMethod/g).length;
+  assert.strictEqual((w.match(/-UseBasicParsing/g) || []).length, calls, 'every request skips the old Internet Explorer engine');
+  assert.ok(/catch \{[\s\S]*didn't answer[\s\S]*return\s*\}/.test(w), 'a wrong token stops with a plain message, before saving');
+  assert.ok(w.includes(".Trim() -replace '^Bearer\\s+', ''"), 'spaces and a pasted "Bearer" are dropped');
+  assert.ok(w.includes("$u.StartsWith('/')") && w.includes('-not $u.StartsWith("$s/")'), 'next-page links: relative ones fixed, others not followed');
+  let depth = 0;
+  for (const ch of w.replace(/'[^']*'|"[^"]*"/g, '')) { if (ch === '{') depth++; if (ch === '}') depth--; assert.ok(depth >= 0, 'braces close in order'); }
+  assert.strictEqual(depth, 0, 'every brace is closed');
 });
 
 test('save page: it can only talk to SmartThings', () => {
@@ -762,7 +856,7 @@ test('save page: it can only talk to SmartThings', () => {
   assert.ok(csp.includes("default-src 'none'"), csp);
   assert.strictEqual((csp.match(/connect-src ([^;]+)/) || [])[1], 'https://api.smartthings.com');
   for (const script of [save.WINDOWS, save.MAC]) {
-    const hosts = [...script.matchAll(/https?:\/\/[^\s'"/]+/g)].map((m) => m[0]);
+    const hosts = [...script.matchAll(/https?:\/\/[^\s'"/;]+/g)].map((m) => m[0]);
     assert.deepStrictEqual([...new Set(hosts)], ['https://api.smartthings.com'], 'only SmartThings');
   }
   assert.ok(save.WINDOWS.startsWith('& {') && save.WINDOWS.endsWith('}'), 'Windows runs as one block');

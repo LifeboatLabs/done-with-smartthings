@@ -50,8 +50,8 @@ Plan. Installed from the Marketplace (formerly HACS) as a Dashboard repository. 
 
 ## Tests
 `node tests/unit.test.js`, `python3 tests/e2e.py` and `python3 tests/save-e2e.py` (Playwright, Chrome at
-`/usr/bin/google-chrome` or `CHROME`;
-`SHOTS=folder` saves screenshots, `images/card.png` is `readme.png` from there). Run both before pushing.
+`/usr/bin/google-chrome` or `CHROME`; `SHOTS=folder` saves screenshots, `images/card.png` is `readme.png` from there).
+Run all three before pushing.
 `python3 tools/record-demo.py` records the demo on the test page: `images/demo.gif` for the README and an MP4 for posts.
 
 ## Commits

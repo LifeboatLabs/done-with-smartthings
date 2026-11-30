@@ -13,7 +13,9 @@
 
   const core = {};
   core.VERSION = '0.1.0';
-  core.API = 'https://api.smartthings.com/v1';
+  core.HOST_NAME = 'api.smartthings.com';
+  core.HOST = 'https://' + core.HOST_NAME;
+  core.API = core.HOST + '/v1';
   core.TOKENS = 'https://account.smartthings.com/tokens';
   core.MAX_PAGES = 100;
 
@@ -161,45 +163,112 @@
     return core.record(parts, savedAt, problems);
   };
 
-  // Only ever follow SmartThings' own next-page links.
-  core.nextUrl = function (page) {
+  // Follow SmartThings' next-page link however it's written (with or without /v1, or relative to
+  // the page it came from), but only ever to SmartThings itself.
+  core.nextUrl = function (page, current) {
     const href = page && page._links && page._links.next && page._links.next.href;
-    return typeof href === 'string' && href.startsWith(core.API + '/') ? href : null;
+    if (typeof href !== 'string' || !href.trim()) return null;
+    let u;
+    try { u = new URL(href.trim(), current || core.API + '/'); } catch (err) { return null; }
+    return u.protocol === 'https:' && u.host === core.HOST_NAME ? u.href : null;
   };
 
   // ---------- asking SmartThings ----------
 
-  core.problemText = function (status, what) {
-    if (status === 401) return 'SmartThings didn’t accept the token. Check you copied all of it, and that it’s less than 24 hours old.';
-    if (status === 403) return `SmartThings said this token can’t see your ${what}. Make a new token and tick the boxes that list and see Devices, Locations, Scenes and Rules. If you did, SmartThings may now need its paid plan for this.`;
-    if (status === 429) return 'SmartThings says there have been too many requests. Wait a minute, then try again.';
-    return `SmartThings didn’t answer properly (error ${status}). Wait a minute, then try again.`;
+  core.problemText = function (status, what, detail) {
+    let text;
+    if (status === 401) text = 'SmartThings didn’t accept the token. Check you copied all of it, and that it’s less than 24 hours old.';
+    else if (status === 402) text = 'SmartThings says this now needs its paid plan.';
+    else if (status === 403) text = `SmartThings said this token can’t see your ${what}. Make a new token and tick the boxes that list and see Devices, Locations, Scenes and Rules. If you did, SmartThings may now need its paid plan for this.`;
+    else if (status === 429) text = 'SmartThings says there have been too many requests. Wait a minute, then try again.';
+    else if (status >= 500) text = `SmartThings had a problem (error ${status}). Try again in a few minutes.`;
+    else text = `SmartThings didn’t answer properly (error ${status}) when reading your ${what}. Wait a minute, then try again.`;
+    return detail ? `${text} SmartThings said: “${detail}”` : text;
   };
 
-  // fetchJson(url) resolves to the parsed answer, or rejects with { status } or a TypeError when
-  // the browser couldn't reach SmartThings at all. progress(text) says what's happening.
+  // The one place that asks SmartThings. fetchImpl is the browser's fetch (or a pretend one in the
+  // tests). The answer is the parsed JSON; a failure rejects with { status, detail } for an error
+  // answer, { timeout } if SmartThings never answered, or fetch's own TypeError when the browser
+  // couldn't reach SmartThings at all (offline, or SmartThings not letting web pages ask it).
+  core.makeFetch = function (fetchImpl, token, opts) {
+    const o = opts || {};
+    const timeout = o.timeoutMs || 30000;
+    const sleep = o.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    const say = o.say || (() => {});
+    return async function (url) {
+      for (let attempt = 0; ; attempt++) {
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeout) : null;
+        let res;
+        try {
+          res = await fetchImpl(url, { headers: { Authorization: 'Bearer ' + token }, credentials: 'omit', signal: ctrl ? ctrl.signal : undefined });
+        } catch (err) {
+          if (err && err.name === 'AbortError') { const e = new Error('SmartThings didn’t answer in time.'); e.timeout = true; throw e; }
+          if (err && typeof err === 'object') err.network = true; // the browser couldn't reach SmartThings
+          throw err;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        if (res.status === 429 && attempt < 3) {
+          const after = Number(res.headers && typeof res.headers.get === 'function' ? res.headers.get('Retry-After') : NaN);
+          const wait = Math.min(20000, after > 0 ? after * 1000 : 2000 * 2 ** attempt);
+          say(`SmartThings asked to slow down. Trying again in ${Math.ceil(wait / 1000)} seconds…`);
+          await sleep(wait);
+          continue;
+        }
+        if (!res.ok) {
+          const err = new Error('HTTP ' + res.status);
+          err.status = res.status;
+          try {
+            const body = JSON.parse(await res.text());
+            const msg = (body && body.error && (body.error.message || body.error.code)) || (body && body.message) || '';
+            err.detail = String(msg).replace(/\s+/g, ' ').trim().slice(0, 200);
+          } catch (e) { /* not JSON: the status says enough */ }
+          throw err;
+        }
+        return res.json();
+      }
+    };
+  };
+
+  // fetchJson(url) is from makeFetch. progress(text) says what's happening.
   core.readAll = async function (fetchJson, progress) {
     const say = progress || (() => {});
     const problems = [];
+    const get = async (url, what) => {
+      try {
+        return await fetchJson(url);
+      } catch (err) {
+        if (err && typeof err === 'object' && !err.what) err.what = what;
+        throw err;
+      }
+    };
     say('Reading your homes…');
-    const locPage = await fetchJson(core.API + '/locations');
-    const locations = core.itemsOf(locPage);
+    const locPage = await get(core.API + '/locations', 'homes');
+    const locations = core.itemsOf(locPage).filter((l) => l && typeof l.locationId === 'string');
     say('Reading your devices…');
     const devices = [];
+    const seen = new Set();
     let url = core.API + '/devices';
-    for (let n = 0; url && n < core.MAX_PAGES; n++) {
-      const page = await fetchJson(url);
+    for (let n = 0; url && !seen.has(url) && n < core.MAX_PAGES; n++) {
+      seen.add(url);
+      const page = await get(url, 'devices');
       devices.push(...core.itemsOf(page));
       say(`Reading your devices… ${devices.length} so far`);
-      url = core.nextUrl(page);
+      url = core.nextUrl(page, url);
+    }
+    if (!devices.length && !locations.length) {
+      const err = new Error('empty');
+      err.plain = 'SmartThings didn’t share any homes or devices with this token. Make a new token and tick the boxes that list and see Devices, Locations, Scenes and Rules.';
+      throw err;
     }
     const pages = [locPage, { items: devices }];
     const optional = async (path, what) => {
       try {
-        pages.push(await fetchJson(core.API + path));
+        pages.push(await get(core.API + path, what));
       } catch (err) {
-        if (err instanceof TypeError || !err || !err.status || err.status === 401) throw err;
-        const text = `Couldn’t read your ${what}: ` + core.problemText(err.status, what);
+        if (!err || !err.status || err.status === 401) throw err; // can't reach it, or the token stopped working
+        const text = `Couldn’t read your ${what}: ` + core.problemText(err.status, what, err.detail);
         if (!problems.includes(text)) problems.push(text);
       }
     };
@@ -211,6 +280,15 @@
       await optional(`/rules?locationId=${id}`, 'routines');
     }
     return { parts: core.fromPages(pages), problems };
+  };
+
+  // What to tell the person when reading failed. online: navigator.onLine in the browser.
+  core.failureText = function (err, online) {
+    if (err && err.plain) return err.plain;
+    if (err && err.timeout) return 'SmartThings didn’t answer in time. Wait a minute, then try again.';
+    if (err && err.status) return core.problemText(err.status, err.what || 'devices', err.detail);
+    if (online === false) return 'You seem to be offline. Connect to the internet, then try again.';
+    return `Something went wrong while reading your ${(err && err.what) || 'setup'}${err && err.message ? ` (${err.message})` : ''}. Try again in a minute.`;
   };
 
   // ---------- what the page shows ----------
@@ -285,52 +363,69 @@
   };
 
   // ---------- when the browser isn't allowed to ask SmartThings ----------
-  // The same requests, run on your own computer. Each asks for the token rather than having it
-  // pasted into the command, so it isn't kept in the command history.
+  // The same requests, run on the person's own computer. Each asks for the token rather than having
+  // it pasted into the command, so it isn't kept in the command history. Each runs as one block
+  // (& { } and { }), so pasting it doesn't feed the next line into the token prompt. They read the
+  // devices first, so a wrong token stops before anything is saved, and they follow next-page links
+  // however they're written, only to SmartThings.
 
-  core.WINDOWS = [
-    '& {',
-    "  $t = Read-Host 'Paste your SmartThings token, then press Enter'",
-    '  $h = @{ Authorization = "Bearer $t" }',
-    "  $a = 'https://api.smartthings.com/v1'",
-    '  $pages = New-Object System.Collections.ArrayList',
-    '  $loc = Invoke-RestMethod "$a/locations" -Headers $h -UseBasicParsing',
-    '  [void]$pages.Add($loc)',
-    '  foreach ($l in $loc.items) {',
-    '    $id = $l.locationId',
-    '    foreach ($p in "locations/$id/rooms", "scenes?locationId=$id", "rules?locationId=$id") {',
-    '      try { [void]$pages.Add((Invoke-RestMethod "$a/$p" -Headers $h -UseBasicParsing)) } catch { Write-Host "Couldn\'t read $p" }',
-    '    }',
-    '  }',
-    '  $u = "$a/devices"; $n = 0',
-    '  while ($u -and $n -lt 100) { $r = Invoke-RestMethod $u -Headers $h -UseBasicParsing; [void]$pages.Add($r); $u = $r._links.next.href; $n++ }',
-    "  $f = Join-Path ([Environment]::GetFolderPath('Desktop')) 'smartthings-setup.json'",
-    '  ConvertTo-Json -InputObject @{ pages = $pages } -Depth 50 -Compress | Out-File $f -Encoding utf8',
-    "  Write-Host 'Saved to your Desktop: smartthings-setup.json'",
-    '}',
-  ].join('\n');
+  core.WINDOWS = String.raw`& {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  $t = (Read-Host 'Paste your SmartThings token, then press Enter').Trim() -replace '^Bearer\s+', ''
+  $h = @{ Authorization = "Bearer $t" }
+  $s = 'https://api.smartthings.com'; $a = "$s/v1"
+  $pages = New-Object System.Collections.ArrayList
+  try {
+    $loc = Invoke-RestMethod "$a/locations" -Headers $h -UseBasicParsing
+    [void]$pages.Add($loc)
+    $u = "$a/devices"; $n = 0
+    while ($u -and $n -lt 100) {
+      $r = Invoke-RestMethod $u -Headers $h -UseBasicParsing; [void]$pages.Add($r); $n++
+      $u = $r._links.next.href
+      if ($u -and $u.StartsWith('/')) { $u = $s + $u }
+      if ($u -and -not $u.StartsWith("$s/")) { $u = $null }
+    }
+  } catch {
+    Write-Host "SmartThings didn't answer: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host 'Check you copied all of the token and that it is less than 24 hours old, then try again.'
+    return
+  }
+  foreach ($l in $loc.items) {
+    $id = $l.locationId
+    foreach ($p in "locations/$id/rooms", "scenes?locationId=$id", "rules?locationId=$id") {
+      try { [void]$pages.Add((Invoke-RestMethod "$a/$p" -Headers $h -UseBasicParsing)) } catch { Write-Host "Couldn't read $p" }
+    }
+  }
+  $f = Join-Path ([Environment]::GetFolderPath('Desktop')) 'smartthings-setup.json'
+  ConvertTo-Json -InputObject @{ pages = $pages } -Depth 50 -Compress | Out-File $f -Encoding utf8
+  Write-Host 'Saved to your Desktop: smartthings-setup.json' -ForegroundColor Green
+}`;
 
-  // Wrapped in { } so the shell reads it all before running it: otherwise, on shells without
-  // bracketed paste, "read" would take the next pasted line as the token.
-  core.MAC = [
-    '{',
-    "  printf 'Paste your SmartThings token, then press Enter: '; read -rs t; echo",
-    '  a=https://api.smartthings.com/v1; f="$HOME/Desktop/smartthings-setup.json"',
-    '  get() { curl -sS -f -H "Authorization: Bearer $t" "$1" || echo \'{}\'; }',
-    '  loc=$(get "$a/locations")',
-    "  { printf '{\"pages\":[%s' \"$loc\"",
-    "    for id in $(printf '%s' \"$loc\" | grep -o '\"locationId\": *\"[^\"]*\"' | cut -d'\"' -f4 | sort -u); do",
-    '      for p in "locations/$id/rooms" "scenes?locationId=$id" "rules?locationId=$id"; do printf \',%s\' "$(get "$a/$p")"; done',
-    '    done',
-    '    u="$a/devices"; n=0',
-    '    while [ -n "$u" ] && [ $n -lt 100 ]; do',
-    '      page=$(get "$u"); printf \',%s\' "$page"; n=$((n+1))',
-    "      u=$(printf '%s' \"$page\" | grep -o '\"next\": *{ *\"href\": *\"[^\"]*\"' | grep -o 'https*://[^\"]*')",
-    '    done',
-    "    printf ']}'",
-    '  } > "$f" && echo "Saved to your Desktop: smartthings-setup.json"',
-    '}',
-  ].join('\n');
+  core.MAC = String.raw`{
+  printf 'Paste your SmartThings token, then press Enter: '; read -rs t; echo
+  t=$(printf '%s' "$t" | sed 's/^ *Bearer *//' | tr -d '[:space:]')
+  s=https://api.smartthings.com; a=$s/v1; f="$HOME/Desktop/smartthings-setup.json"
+  get() { curl -sS -f --max-time 60 -H "Authorization: Bearer $t" "$1"; }
+  if loc=$(get "$a/locations"); then
+    { printf '{"pages":[%s' "$loc"
+      u="$a/devices"; n=0
+      while [ -n "$u" ] && [ $n -lt 100 ]; do
+        page=$(get "$u") || page='{}'; printf ',%s' "$page"; n=$((n+1))
+        u=$(printf '%s' "$page" | grep -o '"next": *{ *"href": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')
+        case "$u" in /*) u="$s$u";; esac
+        case "$u" in "$s"/*) ;; *) u="";; esac
+      done
+      for id in $(printf '%s' "$loc" | grep -o '"locationId": *"[^"]*"' | cut -d'"' -f4 | sort -u); do
+        for p in "locations/$id/rooms" "scenes?locationId=$id" "rules?locationId=$id"; do
+          printf ',%s' "$(get "$a/$p" || echo '{}')"
+        done
+      done
+      printf ']}'
+    } > "$f" && echo "Saved to your Desktop: smartthings-setup.json"
+  else
+    echo "SmartThings didn't accept the token. Check you copied all of it and that it's less than 24 hours old, then try again."
+  fi
+}`;
 
   if (typeof module === 'object' && module.exports) module.exports = core;
   if (typeof document === 'undefined') return;
@@ -355,12 +450,6 @@
     s.className = 'status' + (kind ? ' ' + kind : '');
   }
 
-  async function fetchJson(url, token) {
-    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' }, cache: 'no-store', credentials: 'omit' });
-    if (!res.ok) { const err = new Error('HTTP ' + res.status); err.status = res.status; throw err; }
-    return res.json();
-  }
-
   async function save(event) {
     event.preventDefault();
     const input = $('#token');
@@ -370,17 +459,18 @@
     button.disabled = true;
     $('#blocked').hidden = true;
     try {
-      const { parts, problems } = await core.readAll((url) => fetchJson(url, token), (t) => status(t));
+      const fetchJson = core.makeFetch(window.fetch.bind(window), token, { say: (t) => status(t) });
+      const { parts, problems } = await core.readAll(fetchJson, (t) => status(t));
       input.value = '';
       show(core.record(parts, new Date().toISOString(), problems));
       status('');
     } catch (err) {
-      if (err instanceof TypeError) {
+      if (err && err.network && navigator.onLine !== false) {
         status('');
         $('#blocked').hidden = false;
         $('#blocked h2').focus();
       } else {
-        status(err && err.status ? core.problemText(err.status, 'devices') : 'Something went wrong. Try again in a minute.', 'bad');
+        status(core.failureText(err, navigator.onLine), 'bad');
       }
     } finally {
       button.disabled = false;
@@ -472,7 +562,9 @@
     $('#json').addEventListener('click', () => current && download(core.json(current), core.fileName(current.savedAt, 'json'), 'application/json'));
     $('#print').addEventListener('click', () => window.print());
     for (const b of document.querySelectorAll('button[data-copy]')) b.addEventListener('click', () => copy(b));
-    for (const input of document.querySelectorAll('input[type=file]')) input.addEventListener('change', () => openFile(input.files[0]));
+    for (const input of document.querySelectorAll('input[type=file]')) {
+      input.addEventListener('change', async () => { await openFile(input.files[0]); input.value = ''; }); // so the same file can be chosen again
+    }
     const drop = $('#drop');
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));

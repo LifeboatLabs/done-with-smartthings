@@ -40,7 +40,7 @@ def answer(url, auth, forbid=()):
     if auth != 'Bearer test-token':
         return 401, {'error': {'code': 'UnauthorizedError'}}
     u = urlparse(url)
-    p = u.path.split('/v1', 1)[1]
+    p = u.path[3:] if u.path.startswith('/v1/') else u.path
     q = parse_qs(u.query)
     name, part = None, None
     if p == '/locations':
@@ -62,7 +62,7 @@ def answer(url, auth, forbid=()):
         return 200, json.load(f)
 
 
-def open_page(browser, mode='ok', forbid=(), width=1100, height=1400, mac=False):
+def open_page(browser, mode='ok', forbid=(), width=1100, height=1400, mac=False, nov1=False, slow=False, deny_homes=False):
     ctx = browser.new_context(viewport={'width': width, 'height': height}, accept_downloads=True,
                               user_agent=('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)' if mac else None))
     ctx.grant_permissions(['clipboard-read', 'clipboard-write'], origin=f'http://127.0.0.1:{PORT}')
@@ -85,8 +85,19 @@ def open_page(browser, mode='ok', forbid=(), width=1100, height=1400, mac=False)
             return r.abort('failed')
         if r.request.method == 'OPTIONS':
             return r.fulfill(status=204, headers=CORS)
-        status, body = answer(r.request.url, r.request.headers.get('authorization'), forbid)
-        r.fulfill(status=status, headers=dict(CORS, **{'Content-Type': 'application/json'}), body=json.dumps(body))
+        url = r.request.url
+        if slow and '/devices' in url and not page.slowed:
+            page.slowed = True  # once: too many requests, with no Retry-After the page can read
+            return r.fulfill(status=429, headers=CORS, body='')
+        if deny_homes and url.endswith('/locations'):
+            return r.fulfill(status=403, headers=dict(CORS, **{'Content-Type': 'application/json'}),
+                             body=json.dumps({'error': {'code': 'ForbiddenError', 'message': 'An API plan is required.'}}))
+        status, body = answer(url, r.request.headers.get('authorization'), forbid)
+        text = json.dumps(body)
+        if nov1:  # next-page links written without /v1
+            text = text.replace('https://api.smartthings.com/v1/devices', 'https://api.smartthings.com/devices')
+        r.fulfill(status=status, headers=dict(CORS, **{'Content-Type': 'application/json'}), body=text)
+    page.slowed = False
     page.route('https://api.smartthings.com/**', route)
     page.goto(BASE)
     page.wait_for_function('() => window.saveYourSetup')
@@ -167,6 +178,23 @@ try:
         probs = page.inner_text('#problems')
         check('D a refused part is explained, and the rest is saved', 'Couldn’t read your routines' in probs and '11 devices' in page.inner_text('#summary'), probs)
         check('D the routines box says to note them down', 'Note yours down from the app.' in page.inner_text('.extras'))
+        page.context.close()
+
+        # ---------- SmartThings writes links differently, or asks to slow down ----------
+        page = open_page(browser, nov1=True, slow=True)
+        page.fill('#token', 'test-token')
+        page.click('#go')
+        page.wait_for_selector('#result:not([hidden])', timeout=20000)
+        check('D next-page links without /v1 are followed', page.inner_text('#summary').startswith('11 devices'), page.inner_text('#summary'))
+        check('D when SmartThings asks to slow down, it waits and carries on', page.slowed and '/devices' in ' '.join(u for (_, u, _) in page.api if u.endswith('/devices')))
+        page.context.close()
+
+        page = open_page(browser, deny_homes=True)
+        page.fill('#token', 'test-token')
+        page.click('#go')
+        page.wait_for_function("() => document.querySelector('#status').textContent.length > 0 && !document.querySelector('#go').disabled")
+        st = page.inner_text('#status')
+        check('E SmartThings’ own words are shown, for a bug report', 'can’t see your homes' in st and 'SmartThings said: “An API plan is required.”' in st, st)
         page.context.close()
 
         # ---------- a wrong token ----------

@@ -7,6 +7,10 @@ even where the plan isn't sold ([what SmartThings said](https://community.smartt
 Z-Wave and Matter (and Samsung appliances to [LocalThings](https://github.com/mbillow/localthings)), and keeps their
 **names, rooms, entity IDs, history and automations**.
 
+**Not on Home Assistant yet?** [Save your SmartThings setup](https://lifeboatlabs.github.io/done-with-smartthings/)
+keeps a record of every device, room, scene and routine in your SmartThings account, and how each device connects, as a
+spreadsheet and a file. It uses a SmartThings token, so it only works until 15 December.
+
 [![Open in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=LifeboatLabs&repository=done-with-smartthings&category=plugin)
 
 <img src="images/demo.gif" alt="A 30-second demo: take a snapshot, a motion sensor moved to Zigbee is spotted by its address, the card shows every change, then moves it and keeps its entity IDs" width="432">
@@ -125,7 +129,14 @@ the same ones its settings pages use:
 The order matters for history: the old SmartThings entity is removed (not renamed), so its history stays under the
 entity ID, and the recorder won't move the new entity's few minutes of history onto a name that already has some.
 
-Tests: `node tests/unit.test.js` (no dependencies) and `python3 tests/e2e.py` (Playwright and Chrome).
+**The save page** (`docs/`, on GitHub Pages) reads `GET /v1/locations`, `/v1/locations/{id}/rooms`, every page of
+`/v1/devices`, `/v1/scenes` and `/v1/rules` from SmartThings with a token the person makes, and saves a spreadsheet and the
+full answers (minus the home's map position). Its Content Security Policy allows connections to `api.smartthings.com`
+only, and it never keeps the token. If the browser can't reach SmartThings, it gives the same requests as PowerShell
+(Windows) and Terminal (Mac) commands that save `smartthings-setup.json` for the page to open.
+
+Tests: `node tests/unit.test.js` (no dependencies; it also runs the Mac commands against a pretend SmartThings),
+`python3 tests/e2e.py` and `python3 tests/save-e2e.py` (Playwright and Chrome).
 
 ## Sources
 
@@ -136,6 +147,7 @@ Checked on 29 November 2026.
 - Moving devices: [ZHA](https://www.home-assistant.io/integrations/zha/), [Zigbee2MQTT](https://www.zigbee2mqtt.io/guide/usage/pairing_devices.html),
   [Z-Wave JS](https://www.home-assistant.io/integrations/zwave_js/), [Matter](https://www.home-assistant.io/integrations/matter/),
   [Samsung Smart TV](https://www.home-assistant.io/integrations/samsungtv/)
+- SmartThings' API plans: [A new enhanced SmartThings API experience](https://blog.smartthings.com/smartthings-updates/a-new-enhanced-smartthings-api-experience/)
 - Samsung appliances: [LocalThings](https://github.com/mbillow/localthings) (which appliances it runs, keeping them in
   SmartThings, and its device ID being the SmartThings one on at least some appliances)
 

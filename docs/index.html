@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src https://api.smartthings.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Save your SmartThings setup</title>
+<meta name="description" content="Keep a record of every SmartThings device, room, scene and routine, and how each device connects, before you move. Free, and your token only goes to SmartThings.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v=1">
+<script src="save.js?v=1" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the main content</a>
+<nav class="top"><a href="https://github.com/LifeboatLabs/done-with-smartthings">Done With SmartThings</a><a href="https://lifeboatlabs.github.io">Lifeboat Labs</a></nav>
+
+<header class="intro">
+  <h1>Save your SmartThings setup</h1>
+  <p class="lede">Keep a record of every device, room, scene and routine in your SmartThings account, and how each device connects. You’ll want it when you move to Home Assistant, Hubitat or anything else.</p>
+  <p class="deadline">Do it before <strong>15 December 2026</strong>. After that, SmartThings needs its paid Developer Plan for tokens like this one, so this page will stop working (<a href="https://community.smartthings.com/t/changes-to-the-smartthings-integration-for-home-assistant-what-s-happening-and-what-you-need-to-do/311942">what SmartThings said</a>, <a href="https://blog.smartthings.com/smartthings-updates/a-new-enhanced-smartthings-api-experience/">its API plans</a>).</p>
+</header>
+
+<main id="main">
+  <section class="step">
+    <h2>1. Make a token</h2>
+    <ol>
+      <li>Open <a href="https://account.smartthings.com/tokens">SmartThings’ token page</a> and sign in with your Samsung account.</li>
+      <li>Select <strong>Generate new token</strong> and give it any name, like “Save my setup”.</li>
+      <li>In the list of permissions, tick only the boxes that list or see <strong>Devices</strong>, <strong>Locations</strong>, <strong>Scenes</strong> and <strong>Rules</strong>. Leave everything that controls or changes things unticked.</li>
+      <li>Select <strong>Generate token</strong> and copy it. It works for 24 hours.</li>
+    </ol>
+  </section>
+
+  <section class="step">
+    <h2>2. Paste it here</h2>
+    <form id="form" novalidate>
+      <label for="token">Your token</label>
+      <div class="field">
+        <input id="token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="token-note">
+        <button id="go" class="primary" type="submit">Save my setup</button>
+      </div>
+      <p id="token-note" class="note">It goes straight from your browser to SmartThings and nowhere else, and it isn’t kept.</p>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <section id="blocked" class="panel" hidden>
+    <h2 tabindex="-1">Your browser couldn’t reach SmartThings</h2>
+    <p>SmartThings sometimes stops web pages from asking it directly. Your computer can ask instead: it does the same thing and saves a file called <strong>smartthings-setup.json</strong> on your Desktop.</p>
+    <details id="windows">
+      <summary>On Windows</summary>
+      <ol>
+        <li>Select <strong>Copy</strong> below.</li>
+        <li>Open the <strong>Start</strong> menu, type <strong>PowerShell</strong> and open <strong>Windows PowerShell</strong>.</li>
+        <li>Press <strong>Ctrl+V</strong> to paste. If it warns that you’re pasting several lines, choose <strong>Paste anyway</strong>. Then press <strong>Enter</strong>.</li>
+        <li>When it asks, paste your token and press <strong>Enter</strong>.</li>
+      </ol>
+      <div class="code"><button type="button" data-copy="windows-cmd">Copy</button><pre id="windows-cmd"></pre></div>
+    </details>
+    <details id="mac">
+      <summary>On a Mac</summary>
+      <ol>
+        <li>Select <strong>Copy</strong> below.</li>
+        <li>Open <strong>Terminal</strong>. It’s in Applications, in the Utilities folder.</li>
+        <li>Press <strong>Command+V</strong> to paste, then press <strong>Return</strong>.</li>
+        <li>When it asks, paste your token and press <strong>Return</strong>. Nothing shows as you paste, and that’s normal.</li>
+      </ol>
+      <div class="code"><button type="button" data-copy="mac-cmd">Copy</button><pre id="mac-cmd"></pre></div>
+    </details>
+    <p class="open-line">Then open the file here: <label class="filebutton">Open smartthings-setup.json<input type="file" accept=".json,application/json"></label></p>
+    <p class="note">These only read from SmartThings and save one file. If you see red text with 401 in it, the token was wrong or more than 24 hours old.</p>
+  </section>
+
+  <section id="result" hidden>
+    <h2 tabindex="-1">Your setup</h2>
+    <p id="summary" class="summary"></p>
+    <p id="saved-at" class="note"></p>
+    <ul id="problems" class="problems" hidden></ul>
+    <div class="actions">
+      <button id="csv" class="primary" type="button">Download the spreadsheet</button>
+      <button id="json" type="button">Download the full record</button>
+      <button id="print" type="button">Print it</button>
+    </div>
+    <p class="note keep">Keep both files somewhere safe, like your email or cloud storage. The spreadsheet opens in Excel, Numbers or Google Sheets. The full record has everything SmartThings shared, for whatever you move to next.</p>
+    <div id="plan"></div>
+    <div class="after">
+      <h3>Then delete the token</h3>
+      <p>On <a href="https://account.smartthings.com/tokens">SmartThings’ token page</a>, delete the token you made. It stops working after 24 hours anyway.</p>
+    </div>
+  </section>
+
+  <section class="step">
+    <h2>Saved one before?</h2>
+    <div id="drop" class="drop">
+      <p>Drop <strong>smartthings-setup.json</strong> here to see it again, or <label class="filebutton">choose the file<input type="file" accept=".json,application/json"></label></p>
+    </div>
+  </section>
+
+  <section class="faq">
+    <h2>Questions</h2>
+    <h3>Is my token safe?</h3>
+    <p>This page sends it only to SmartThings, to read your setup. The page’s security settings don’t let it connect anywhere else, and it doesn’t keep the token. If you tick only the boxes that list and see, the token can’t change anything. Delete it when you’re done.</p>
+    <h3>What isn’t saved?</h3>
+    <p>Device history, the settings inside each device, and your home’s map position, which is left out so the file is safer to share when you ask for help. If SmartThings doesn’t share a routine you made in its app, it won’t be in the list, so check.</p>
+    <h3>What do I do with it?</h3>
+    <p>Keep it. When you add your devices somewhere new, it tells you what each one was called, which room it was in and how it connects. The Zigbee address helps you tell identical sensors apart.</p>
+    <h3>I already use Home Assistant.</h3>
+    <p>Use the <a href="https://github.com/LifeboatLabs/done-with-smartthings">Done With SmartThings card</a> as well. It moves your devices and keeps their entity IDs, history and automations.</p>
+    <h3>Was it made with AI?</h3>
+    <p>Yes. Lifeboat Labs built it with help from Claude, an AI made by Anthropic. It’s tested against a pretend SmartThings, not yet with many real accounts, so please <a href="https://github.com/LifeboatLabs/done-with-smartthings/issues">tell us how it goes</a>.</p>
+  </section>
+</main>
+
+<footer>
+  <p>Part of <a href="https://lifeboatlabs.github.io">Lifeboat Labs</a>: free, open-source tools for when something you rely on shuts down. <a href="https://github.com/LifeboatLabs/done-with-smartthings">Source code</a>, MIT licence.</p>
+  <p>Not made by, or connected with, Samsung or SmartThings.</p>
+</footer>
+</body>
+</html>

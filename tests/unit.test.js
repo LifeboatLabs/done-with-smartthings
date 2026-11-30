@@ -611,6 +611,165 @@ test('the version is the same everywhere', () => {
   assert.ok(readme.includes(core.VERSION), 'README names the version');
 });
 
+// ---------- the save page (docs/), for people not on Home Assistant ----------
+
+const save = require('../docs/save.js');
+const fakeSt = require('./fake-smartthings.js');
+
+// The page's fetchJson, answered by the pretend SmartThings.
+const stFetch = (opts = {}, token = fakeSt.TOKEN) => async (url) => {
+  const a = fakeSt.answer(url, 'Bearer ' + token, opts);
+  if (a.status !== 200) { const err = new Error('HTTP ' + a.status); err.status = a.status; throw err; }
+  return JSON.parse(JSON.stringify(a.body));
+};
+const allPages = () => ['locations', 'rooms-loc-home', 'rooms-loc-cottage', 'devices-0', 'devices-1', 'scenes-loc-home', 'scenes-loc-cottage', 'rules-loc-home', 'rules-loc-cottage']
+  .map((n) => JSON.parse(fs.readFileSync(path.join(fakeSt.DIR, n + '.json'), 'utf8')));
+
+test('save page: how each device connects, in plain words', () => {
+  const devices = allPages().flatMap((p) => p.items || []).filter((x) => x.deviceId);
+  const how = Object.fromEntries(devices.map((d) => [d.label, save.connection(d).text]));
+  assert.deepStrictEqual(how, {
+    'Hallway motion': 'Zigbee', 'Front door': 'Z-Wave', 'Desk lamp': 'Matter', Washer: 'Samsung appliance (Wi-Fi)',
+    'Living room TV': 'Samsung TV (Wi-Fi)', 'SmartThings Hub': 'SmartThings hub', 'Guest mode': 'Virtual (only in SmartThings)',
+    Doorbell: 'Ring’s cloud', '=SUM(A1) "Kettle", plug': 'Zigbee', 'Sam’s phone': 'Phone', 'Cottage plug': 'Matter',
+  });
+  assert.strictEqual(save.connection({ type: 'LAN' }).text, 'Your home network');
+  assert.strictEqual(save.connection({ type: 'SOMETHING_NEW' }).text, 'Other (something_new)');
+  assert.strictEqual(save.connection({}).text, 'Not known');
+  assert.strictEqual(save.addressOf(devices[0]), 'Zigbee address 00:15:8d:00:01:aa:bb:cc');
+  assert.strictEqual(save.modelOf(devices.find((d) => d.label === 'Washer')), 'DA_WM_TP2_20_COMMON');
+});
+
+test('save page: answers are sorted into homes, rooms and devices, without the map position', () => {
+  const parts = save.fromPages([...allPages(), allPages()[3]]); // a page twice: kept once
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v.length])),
+    { locations: 2, rooms: 6, devices: 11, scenes: 2, rules: 1 });
+  for (const l of parts.locations) {
+    assert.ok(!('latitude' in l) && !('longitude' in l) && !('regionRadius' in l), 'no map position');
+    assert.ok(l.name && l.locationId);
+  }
+});
+
+test('save page: it reads every page of devices, and a refused extra is noted, not fatal', async () => {
+  const said = [];
+  const all = await save.readAll(stFetch(), (t) => said.push(t));
+  assert.strictEqual(all.parts.devices.length, 11, 'both pages of devices');
+  assert.deepStrictEqual(all.problems, []);
+  assert.ok(said.some((t) => t.includes('11 so far')), said.join(' | '));
+  const some = await save.readAll(stFetch({ forbid: ['rules'] }));
+  assert.strictEqual(some.parts.devices.length, 11);
+  assert.strictEqual(some.parts.rules.length, 0);
+  assert.strictEqual(some.problems.length, 1, 'said once, not once per home');
+  assert.ok(some.problems[0].startsWith('Couldn’t read your routines'), some.problems[0]);
+  await assert.rejects(save.readAll(stFetch({}, 'wrong')), (err) => err.status === 401);
+  await assert.rejects(save.readAll(async () => { throw new TypeError('Failed to fetch'); }), TypeError);
+  assert.ok(save.problemText(401).includes('didn’t accept the token'));
+  assert.ok(save.problemText(403, 'devices').includes('paid plan'));
+});
+
+test('save page: it only follows SmartThings’ own next-page links', () => {
+  assert.strictEqual(save.nextUrl({ _links: { next: { href: 'https://api.smartthings.com/v1/devices?page=1' } } }), 'https://api.smartthings.com/v1/devices?page=1');
+  assert.strictEqual(save.nextUrl({ _links: { next: { href: 'https://evil.example/v1/devices' } } }), null);
+  assert.strictEqual(save.nextUrl({ _links: { next: { href: 'https://api.smartthings.com.evil.example/v1' } } }), null);
+  assert.strictEqual(save.nextUrl({ _links: { next: null } }), null);
+  assert.strictEqual(save.nextUrl({}), null);
+});
+
+test('save page: homes, rooms in order, and devices that aren’t in a room come last', () => {
+  const record = save.record(save.fromPages(allPages()), '2026-11-30T09:00:00.000Z', []);
+  const v = save.view(record);
+  assert.deepStrictEqual(v.counts, { homes: 2, rooms: 6, devices: 11, scenes: 2, rules: 1 });
+  assert.deepStrictEqual(v.homes.map((h) => h.name), ['Home', 'Holiday cottage']);
+  const home = v.homes[0];
+  assert.deepStrictEqual(home.rooms.map((r) => r.name), ['Bedroom', 'Hallway', 'Kitchen', 'Living room', 'Utility', 'Not in a room']);
+  assert.deepStrictEqual(home.rooms[1].devices.map((d) => d.name), ['Doorbell', 'Front door', 'Hallway motion']);
+  assert.deepStrictEqual(home.rooms[5].devices.map((d) => d.name), ['Guest mode', 'Sam’s phone', 'SmartThings Hub']);
+  assert.deepStrictEqual(home.scenes, ['Good night', 'Movie time']);
+  assert.deepStrictEqual(home.rules, ['Hall light at night']);
+  assert.deepStrictEqual(v.homes[1].rooms[0].devices.map((d) => d.name), ['Cottage plug']);
+});
+
+test('save page: the spreadsheet opens in Excel and can’t run formulas', () => {
+  const record = save.record(save.fromPages(allPages()), '2026-11-30T09:00:00.000Z', []);
+  const csv = save.csv(record);
+  assert.ok(csv.startsWith('﻿Home,Room,Device,Connects through,'), 'UTF-8 mark for Excel, then the headings');
+  const lines = csv.slice(1).trim().split('\r\n');
+  assert.strictEqual(lines.length, 12, 'a heading and a line per device');
+  assert.ok(lines.includes('Home,Kitchen,"\'=SUM(A1) ""Kettle"", plug",Zigbee,SONOFF,,00:12:4b:00:22:33:44:55,,d-kettle,2023-04-02'), lines.join('\n'));
+  const homeRooms = lines.filter((l) => l.startsWith('Home,')).map((l) => l.split(',')[1]);
+  assert.strictEqual(homeRooms[homeRooms.length - 1], 'Not in a room', 'loose devices after the rooms');
+  assert.ok(lines.some((l) => l.startsWith('Holiday cottage,Lounge,Cottage plug,Matter')));
+  assert.strictEqual(save.fileName('2026-11-30T09:00:00.000Z', 'csv'), 'smartthings-setup-2026-11-30.csv');
+  assert.strictEqual(save.cell('-5'), "'-5");
+  assert.strictEqual(save.cell('@home'), "'@home");
+});
+
+test('save page: files from the page, Windows and Mac all open again', () => {
+  const record = save.record(save.fromPages(allPages()), '2026-11-30T09:00:00.000Z', ['Couldn’t read your routines: x']);
+  const again = save.readFile(save.json(record));
+  assert.strictEqual(again.devices.length, 11);
+  assert.strictEqual(again.savedAt, '2026-11-30T09:00:00.000Z');
+  assert.deepStrictEqual(again.problems, ['Couldn’t read your routines: x']);
+  // Windows PowerShell writes a UTF-8 mark, and sometimes lists as {"value": [...], "Count": n}
+  const pages = allPages();
+  pages[3] = { items: { value: pages[3].items, Count: pages[3].items.length }, _links: pages[3]._links };
+  const ps = save.readFile('﻿' + JSON.stringify({ pages: { value: pages, Count: pages.length } }));
+  assert.strictEqual(ps.devices.length, 11);
+  assert.strictEqual(ps.rooms.length, 6);
+  // the Mac commands write {} for anything SmartThings refused
+  const mac = save.readFile(JSON.stringify({ pages: [pages[0], {}, ...allPages().slice(3, 5), {}] }));
+  assert.strictEqual(mac.devices.length, 11);
+  assert.strictEqual(mac.rooms.length, 0);
+  assert.throws(() => save.readFile('not json'), /isn’t a saved SmartThings setup/);
+  assert.throws(() => save.readFile(JSON.stringify({ pages: [{}, {}] })), /no SmartThings devices/);
+});
+
+test('save page: the Mac commands save a file the page can open', async () => {
+  const { execFileSync, spawn } = require('child_process');
+  try { execFileSync('bash', ['--version']); execFileSync('curl', ['--version']); } catch (err) { console.log('     (skipped: needs bash and curl)'); return; }
+  const os = require('os');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'st-mac-'));
+  fs.mkdirSync(path.join(home, 'Desktop'));
+  const { server, base } = await fakeSt.serve({ forbid: ['scenes'] });
+  try {
+    const script = save.MAC.split(save.API).join(base);
+    assert.strictEqual(script, save.MAC.replace('https://api.smartthings.com/v1', base), 'the address appears once');
+    const out = await new Promise((resolve, reject) => {
+      const child = spawn('bash', ['-c', script], { env: { PATH: process.env.PATH, HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
+      let text = '';
+      child.stdout.on('data', (b) => { text += b; });
+      child.stderr.on('data', (b) => { text += b; });
+      child.on('error', reject);
+      child.on('close', (code) => resolve({ code, text }));
+      child.stdin.end(fakeSt.TOKEN + '\n');
+    });
+    assert.strictEqual(out.code, 0, out.text);
+    assert.ok(out.text.includes('Saved to your Desktop'), out.text);
+    const saved = save.readFile(fs.readFileSync(path.join(home, 'Desktop', 'smartthings-setup.json'), 'utf8'));
+    assert.strictEqual(saved.devices.length, 11, 'both pages of devices');
+    assert.strictEqual(saved.rooms.length, 6);
+    assert.strictEqual(saved.rules.length, 1);
+    assert.strictEqual(saved.scenes.length, 0, 'refused scenes are left out, the rest still saved');
+  } finally {
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('save page: it can only talk to SmartThings', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'docs', 'index.html'), 'utf8');
+  const csp = (html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1] || '';
+  assert.ok(csp.includes("default-src 'none'"), csp);
+  assert.strictEqual((csp.match(/connect-src ([^;]+)/) || [])[1], 'https://api.smartthings.com');
+  for (const script of [save.WINDOWS, save.MAC]) {
+    const hosts = [...script.matchAll(/https?:\/\/[^\s'"/]+/g)].map((m) => m[0]);
+    assert.deepStrictEqual([...new Set(hosts)], ['https://api.smartthings.com'], 'only SmartThings');
+  }
+  assert.ok(save.WINDOWS.startsWith('& {') && save.WINDOWS.endsWith('}'), 'Windows runs as one block');
+  assert.ok(save.MAC.startsWith('{') && save.MAC.endsWith('}'), 'Mac runs as one block');
+  assert.ok(!/localStorage|sessionStorage|indexedDB|document\.cookie/.test(fs.readFileSync(path.join(__dirname, '..', 'docs', 'save.js'), 'utf8')), 'the token is never kept');
+});
+
 (async () => {
   let failed = 0;
   for (const t of tests) {

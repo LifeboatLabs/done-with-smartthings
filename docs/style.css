@@ -1,0 +1,167 @@
+/* Save your SmartThings setup: the home, room by room, drawn like a floor plan. */
+@font-face { font-family: "Atkinson Hyperlegible Next"; src: url("fonts/atkinson-next-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Atkinson Hyperlegible Next"; src: url("fonts/atkinson-next-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Atkinson Hyperlegible Next"; src: url("fonts/atkinson-next-800.woff2") format("woff2"); font-weight: 800; font-style: normal; font-display: swap; }
+
+:root {
+  --paper: #f3f6f8;      /* drafting paper */
+  --grid: #e2e8ed;
+  --room: #ffffff;
+  --ink: #16263a;        /* plan ink, also the walls */
+  --muted: #4a5a6b;
+  --line: #c6d0d9;
+  --tape: #c2410c;       /* moving-day tape */
+  --tape-dark: #9a3412;
+  --bad: #b42318;
+  --focus: #1d4ed8;
+  --wall: 4px;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font: 400 18px/1.55 "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  color: var(--ink);
+  background-color: var(--paper);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+a { color: var(--ink); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { color: var(--tape-dark); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+.skip { position: absolute; left: 12px; top: -60px; background: var(--room); padding: 8px 12px; z-index: 2; }
+.skip:focus { top: 12px; }
+
+.top, .intro, main, footer { max-width: 760px; margin: 0 auto; padding: 0 22px; }
+.top { display: flex; gap: 20px; padding-top: 18px; font-size: 16px; }
+.top a { color: var(--muted); }
+
+.intro { padding-top: 36px; padding-bottom: 8px; }
+h1 { font-size: clamp(36px, 6vw, 56px); line-height: 1.05; font-weight: 800; letter-spacing: -0.01em; margin: 0 0 18px; text-wrap: balance; }
+.lede { font-size: 21px; margin: 0 0 14px; max-width: 34em; }
+.deadline { margin: 0; padding-left: 14px; border-left: var(--wall) solid var(--tape); color: var(--ink); }
+.deadline a { color: var(--muted); }
+
+h2 { font-size: 26px; line-height: 1.2; font-weight: 800; margin: 0 0 12px; }
+h3 { font-size: 20px; margin: 22px 0 6px; }
+.step, .panel, .faq, #result { margin-top: 40px; }
+ol { padding-left: 1.3em; margin: 0; }
+li { margin: 4px 0; }
+.note { color: var(--muted); font-size: 16px; margin: 8px 0 0; }
+
+label { display: block; font-weight: 700; margin-bottom: 6px; }
+.field { display: flex; gap: 10px; flex-wrap: wrap; }
+input[type=password] {
+  flex: 1 1 260px; min-width: 0; font: inherit; padding: 12px 14px;
+  border: 2px solid var(--ink); border-radius: 0; background: var(--room); color: var(--ink);
+}
+button, .filebutton {
+  font: 700 17px/1.2 "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  padding: 12px 18px; border: 2px solid var(--ink); background: var(--room); color: var(--ink);
+  cursor: pointer; border-radius: 0;
+}
+button.primary { background: var(--tape); border-color: var(--tape); color: #fff; }
+button.primary:hover { background: var(--tape-dark); border-color: var(--tape-dark); }
+button:disabled { opacity: 0.6; cursor: progress; }
+.filebutton { display: inline-block; margin: 0; position: relative; }
+.filebutton input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.filebutton:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.status { min-height: 1.55em; margin: 10px 0 0; font-weight: 700; }
+.status.bad { color: var(--bad); }
+
+.panel { background: var(--room); border: 2px solid var(--ink); padding: 18px 20px 20px; }
+details { border-top: 1px solid var(--line); padding: 10px 0; }
+details:last-of-type { border-bottom: 1px solid var(--line); }
+summary { font-weight: 700; cursor: pointer; }
+details ol { margin: 10px 0; }
+.code { position: relative; }
+.code button { position: absolute; top: 8px; right: 8px; padding: 6px 12px; font-size: 15px; }
+pre {
+  margin: 0; padding: 14px; padding-top: 48px; overflow-x: auto; background: var(--paper);
+  border: 1px solid var(--line); font: 13px/1.5 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; white-space: pre;
+}
+.open-line { margin: 16px 0 0; }
+
+.drop { border: 2px dashed var(--muted); padding: 16px 18px; background: var(--room); }
+.drop.over { border-color: var(--tape); background: #fff7f2; }
+.drop p { margin: 0; }
+.drop .filebutton { padding: 6px 12px; font-size: 16px; }
+
+/* ---------- the results ---------- */
+.summary { font-size: 21px; font-weight: 700; margin: 0; }
+.problems { color: var(--bad); padding-left: 1.2em; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 6px; }
+.keep { max-width: 40em; }
+
+.home { margin-top: 30px; }
+.home > h3 { font-size: 24px; margin: 0 0 12px; }
+
+/* Rooms share walls, like on a plan: each box overlaps its neighbours by one wall. */
+.rooms {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  padding: 0 var(--wall) var(--wall) 0;
+}
+.room {
+  position: relative; background: var(--room);
+  border: var(--wall) solid var(--ink); margin: 0 calc(-1 * var(--wall)) calc(-1 * var(--wall)) 0;
+  padding: 16px 16px 14px;
+}
+/* A doorway in the top wall, with the door swung open into the room. */
+.room::before {
+  content: ""; position: absolute; top: calc(-1 * var(--wall)); right: 24px; width: 46px; height: var(--wall); background: var(--room);
+}
+.room::after {
+  content: ""; position: absolute; top: 0; right: 24px; width: 46px; height: 46px;
+  border-left: 1.5px dashed var(--line); border-bottom: 1.5px dashed var(--line); border-right: 2px solid var(--ink);
+  border-bottom-left-radius: 100%;
+}
+.room.loose { border-style: dashed; border-color: var(--muted); }
+.room.loose::before, .room.loose::after { display: none; }
+.room h4 { font-size: 19px; margin: 0; padding-right: 60px; line-height: 1.25; }
+.room .count { color: var(--muted); font-size: 15px; margin: 2px 0 10px; }
+.room ul, .extra ul { list-style: none; padding: 0; margin: 0; }
+.room li { padding: 7px 0; border-top: 1px solid var(--line); margin: 0; }
+.room .device { display: block; font-weight: 700; overflow-wrap: anywhere; }
+.room .how { display: block; color: var(--muted); font-size: 15px; overflow-wrap: anywhere; }
+
+.extras { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-top: 22px; }
+.extra { background: var(--room); border: 1px solid var(--line); padding: 14px 16px; }
+.extra h4 { margin: 0 0 6px; font-size: 18px; }
+.extra li { padding: 3px 0; margin: 0; }
+
+.after { margin-top: 28px; padding-left: 14px; border-left: var(--wall) solid var(--ink); }
+.after h3 { margin-top: 0; }
+.after p { margin: 0; }
+
+#result { max-width: none; }
+@media (min-width: 900px) {
+  #result { margin-left: calc(-1 * min(140px, (100vw - 760px) / 2 - 20px)); margin-right: calc(-1 * min(140px, (100vw - 760px) / 2 - 20px)); }
+}
+
+.faq h3:first-of-type { margin-top: 8px; }
+.faq p { margin: 0; max-width: 40em; }
+
+footer { margin-top: 56px; padding-top: 18px; padding-bottom: 40px; border-top: 2px solid var(--ink); color: var(--muted); font-size: 15px; }
+footer p { margin: 4px 0; }
+footer a { color: var(--muted); }
+
+@media (max-width: 520px) {
+  body { font-size: 17px; }
+  .lede { font-size: 19px; }
+  .field button { width: 100%; }
+  .actions button { flex: 1 1 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+@media print {
+  body { background: #fff; font-size: 12pt; }
+  .top, .intro .deadline, .skip, .step, .panel, .faq, .actions, .keep, .after, footer, #saved-at:empty { display: none !important; }
+  #result { margin: 0 !important; }
+  .room, .extra { break-inside: avoid; }
+  a { text-decoration: none; }
+}

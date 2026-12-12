@@ -467,7 +467,38 @@
     }, entities);
   }
 
-  const api = { FakeHA, scenario, pair, localThings };
+  // A Genie Aladdin Connect garage door that reaches SmartThings through Genie's cloud, as
+  // Home Assistant's SmartThings integration adds it: maker and model from the device's details in
+  // SmartThings (smartthings/__init__.py), a "door" cover for doorControl (cover.py) and a battery
+  // sensor for battery (sensor.py, no state class). Which maker name SmartThings gives isn't
+  // documented; the card looks for "Aladdin" or "Genie" in either.
+  function aladdinDoor(s, { key = 'garage', name = 'Garage door', area_id = null, manufacturer = 'Genie', model = 'Aladdin Connect' } = {}) {
+    const n = s.ha.devices.length;
+    const stId = `${key}-0000-4000-8000-${String(100 + n).padStart(12, '0')}`;
+    const device = s.ha.addDevice(s.st, { identifiers: [['smartthings', stId]], name, area_id, manufacturer, model });
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const cover = s.ha.addEntity(s.st, device, { entity_id: `cover.${slug}`, platform: 'smartthings', original_name: null, device_class: 'door', state: 'closed' });
+    const battery = s.ha.addEntity(s.st, device, { entity_id: `sensor.${slug}_battery`, platform: 'smartthings', original_name: 'Battery', device_class: 'battery', unit: '%', entity_category: 'diagnostic', state: '80' });
+    s.ha.diagnostics[s.st.entry_id].devices.items.push({ deviceId: stId, type: 'VIPER', viper: { manufacturerName: manufacturer, modelName: model } });
+    return { device, stId, cover, battery };
+  }
+
+  // Home Assistant's own Aladdin Connect integration, as its code adds it: one entry titled
+  // "Aladdin Connect" (config_flow.py), one device per door keyed "<device id>-<door number>"
+  // (genie_partner_sdk's GarageDoor.unique_id), maker "Aladdin Connect", named after the door
+  // (entity.py); a "garage" cover (cover.py) and a battery sensor that starts turned off (sensor.py).
+  function aladdinConnect(ha, doors) {
+    const entry = ha.addEntry('aladdin_connect', 'Aladdin Connect');
+    return doors.map(({ deviceId, doorNumber = 1, name, cover, battery }) => {
+      const doorId = `${deviceId}-${doorNumber}`;
+      return pair(ha, entry, { name, manufacturer: 'Aladdin Connect', identifiers: [['aladdin_connect', doorId]] }, [
+        { entity_id: cover, unique_id: doorId, original_name: null, device_class: 'garage', state: 'closed' },
+        { entity_id: battery, unique_id: `${doorId}-battery_level`, original_name: 'Battery', device_class: 'battery', unit: '%', state_class: 'measurement', entity_category: 'diagnostic', disabled_by: 'integration' },
+      ]);
+    });
+  }
+
+  const api = { FakeHA, scenario, pair, localThings, aladdinDoor, aladdinConnect };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.FakeHAKit = api;
 })(typeof window !== 'undefined' ? window : globalThis);

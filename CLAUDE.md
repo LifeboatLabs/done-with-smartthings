@@ -47,6 +47,11 @@ Plan. Installed from the Marketplace (formerly HACS) as a Dashboard repository. 
 - Home Assistant's Marketplace (2026.11): how custom repositories are added, whether releases are needed.
 - LocalThings (`core.LINKS.localthings`): which appliances it runs, whether its device ID is the SmartThings one, and
   its advice to keep appliances in SmartThings. `localThings()` in tests/fake-ha.js follows its 0.40 code.
+- Aladdin Connect (`core.BRANDS`, `core.LINKS.aladdin`): the maker name SmartThings gives these doors isn't documented,
+  so the card looks for "Aladdin" or "Genie". `aladdinDoor()` and `aladdinConnect()` in tests/fake-ha.js follow Home
+  Assistant's smartthings and aladdin_connect code (December 2026). Its docs page says sign-in needs a Home Assistant
+  Link subscription, but the code signs in through Nabu Casa's account linking, which Home Assistant's YoLink and Volvo
+  pages call free. The card says nothing about cost until an official page settles it.
 - Home Assistant's own commands: registry fields (2026.11 added `next_name_part` and alias `null` = the computed name).
 
 ## Tests

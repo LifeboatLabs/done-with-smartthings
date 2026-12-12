@@ -230,6 +230,43 @@ try:
         check('I and the device buttons are off', page.locator('li.device:has-text("Kettle plug") >> button:has-text("Pick it myself")').is_disabled())
         page.close()
 
+        # ---------- an Aladdin Connect garage door, from Genie's cloud ----------
+        page = open_page(browser)
+        page.evaluate("() => { window.FakeHAKit.aladdinDoor(window.kit.s, { name: 'Garage door' }); }")
+        page.click('button:has-text("Take a snapshot")')
+        page.wait_for_selector('text=Snapshot taken: 10 devices')
+        others = page.locator('details[data-kind="cloud"]').text_content()
+        check('L a garage door from Genie’s cloud is under devices from other brands', 'Devices from other brands (1 device)' in others, others[:300])
+        hint = page.locator('li.device:has-text("Garage door") .note.brand')
+        check('L it names Home Assistant’s own Aladdin Connect integration',
+              'Home Assistant has its own Aladdin Connect integration' in hint.inner_text()
+              and hint.locator('a').get_attribute('href') == 'https://www.home-assistant.io/integrations/aladdin_connect/', hint.inner_text())
+        shot(page, 'aladdin-waiting.png')
+        page.evaluate("""() => {
+          const k = window.kit;
+          k.ha.removeDevice(k.ha.devices.find(d => d.name === 'Garage door').id); // removed in the SmartThings app
+          window.FakeHAKit.aladdinConnect(k.ha, [{ deviceId: 'b1c2d3e4f5', name: 'Garage door', cover: 'cover.garage_door_2', battery: 'sensor.garage_door_battery_2' }]);
+        }""")
+        page.wait_for_selector('li.device:has-text("Garage door") >> text=Found: Garage door (From its maker’s own integration)')
+        check('L the door is spotted on Aladdin Connect by itself', True)
+        check('L the hint goes once it’s found', page.locator('li.device:has-text("Garage door") .note.brand').count() == 0)
+        page.click('li.device:has-text("Garage door") >> button:has-text("Review the move")')
+        page.wait_for_selector('text=What changes')
+        picked = page.locator('select[aria-label="What takes over cover.garage_door"] option:checked').inner_text()
+        check('L the garage door is paired with the new one', 'cover.garage_door_2' in picked, picked)
+        shot(page, 'aladdin-review.png')
+        page.click('.panel >> button:has-text("Move it")')
+        page.wait_for_selector('text=Moved to “Garage door”')
+        after = page.evaluate("""() => {
+          const ha = window.kit.ha;
+          const c = ha.entities.find(x => x.entity_id === 'cover.garage_door');
+          const b = ha.entities.find(x => x.entity_id === 'sensor.garage_door_battery');
+          return { cover: c && c.platform, battery: b && b.platform, on: Boolean(b) && b.disabled_by === null };
+        }""")
+        check('L it moves, and the battery is turned on', after == {'cover': 'aladdin_connect', 'battery': 'aladdin_connect', 'on': True}, after)
+        check('L no errors, and nothing fetched from anywhere else', page.errors == [] and page.outside == [], page.errors + page.outside)
+        page.close()
+
         # ---------- a narrow card on a wide screen (a dashboard column) ----------
         page = open_page(browser, width=1200)
         page.add_style_tag(content='#board { max-width: 420px; }')

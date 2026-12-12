@@ -4,7 +4,8 @@ After 15 December 2026, SmartThings only works in Home Assistant with its paid D
 even where the plan isn't sold ([what SmartThings said](https://community.smartthings.com/t/changes-to-the-smartthings-integration-for-home-assistant-what-s-happening-and-what-you-need-to-do/311942)).
 
 **Done With SmartThings** is a free Home Assistant card that helps you move your devices to Home Assistant's own Zigbee,
-Z-Wave and Matter (and Samsung appliances to [LocalThings](https://github.com/mbillow/localthings)), and keeps their
+Z-Wave and Matter (Samsung appliances to [LocalThings](https://github.com/mbillow/localthings), and devices from other
+brands, like Aladdin Connect garage doors, to their maker's own integration), and keeps their
 **names, rooms, entity IDs, history and automations**.
 
 **Not on Home Assistant yet?** [Save your SmartThings setup](https://lifeboatlabs.github.io/done-with-smartthings/)
@@ -17,7 +18,7 @@ spreadsheet and a file. It uses a SmartThings token, so it only works until 15 D
 
 *Recorded on the test page with pretend devices (`tools/record-demo.py`).*
 
-**This is a beta (version 0.2.0).** It's tested against a pretend Home Assistant built from Home Assistant's own code,
+**This is a beta (version 0.3.0).** It's tested against a pretend Home Assistant built from Home Assistant's own code,
 not yet on many real homes. Make a backup first, and please [tell us how it goes](https://github.com/LifeboatLabs/done-with-smartthings/issues).
 
 ## What it does
@@ -26,8 +27,10 @@ not yet on many real homes. Make a backup first, and please [tell us how it goes
    the automations, scripts and scenes that use them. It also asks SmartThings how each device connects (Zigbee, Z-Wave,
    Matter, a brand's cloud), which only works while SmartThings still does. Nothing in Home Assistant changes.
 2. **Finds each device again** once you've moved it: by its Zigbee address on ZHA or Zigbee2MQTT, by its serial number
-   on Matter, by its network address for Samsung TVs, and by its device ID for Samsung appliances on LocalThings when that's
-   the same as SmartThings'. If it can't tell, you pick the device from a list.
+   on Matter, by its network address for Samsung TVs, by its device ID for Samsung appliances on LocalThings when that's
+   the same as SmartThings', and on Home Assistant's own [Aladdin Connect](https://www.home-assistant.io/integrations/aladdin_connect/)
+   integration for Aladdin Connect garage doors (by name, or when there's only one). If it can't tell, you pick the device
+   from a list.
 3. **Moves it over**, after showing you every change:
    - the new entities take over the old entity IDs, so dashboards, automations, scripts, the energy dashboard and history carry on
    - the device gets its old name, room and labels
@@ -98,6 +101,11 @@ first, then remove it from SmartThings. The card waits until SmartThings has let
 back as a copy. Samsung appliances are the exception: keep them in the SmartThings app, because removing one resets its
 Wi-Fi (LocalThings explains this).
 
+**My device is from another brand, like an Aladdin Connect garage door.**
+It reaches SmartThings through its maker's own cloud, so it's under **Devices from other brands**. Add the maker's own
+Home Assistant integration, remove the device from SmartThings, then pick it in the card. For Aladdin Connect garage
+doors, the card names the integration to add and spots the door by itself. LocalThings is only for Samsung appliances.
+
 **I've already removed some devices from SmartThings. Can it still help?**
 Only with the ones still there when you take the snapshot. When you remove a device from SmartThings, Home Assistant
 deletes it too. So take the snapshot first.
@@ -140,7 +148,7 @@ Tests: `node tests/unit.test.js` (no dependencies; it also runs the Mac commands
 
 ## Sources
 
-Checked on 29 November 2026.
+Checked on 29 November 2026 (Aladdin Connect on 12 December 2026).
 
 - SmartThings: [Changes to the SmartThings integration for Home Assistant](https://community.smartthings.com/t/changes-to-the-smartthings-integration-for-home-assistant-what-s-happening-and-what-you-need-to-do/311942)
 - Home Assistant: [2026.11 release notes](https://www.home-assistant.io/blog/2026/11/04/release-202611/) and the [Marketplace](https://www.home-assistant.io/integrations/marketplace/)
@@ -150,6 +158,10 @@ Checked on 29 November 2026.
 - SmartThings' API plans: [A new enhanced SmartThings API experience](https://blog.smartthings.com/smartthings-updates/a-new-enhanced-smartthings-api-experience/)
 - Samsung appliances: [LocalThings](https://github.com/mbillow/localthings) (which appliances it runs, keeping them in
   SmartThings, and its device ID being the SmartThings one on at least some appliances)
+- Aladdin Connect garage doors: Home Assistant's [Aladdin Connect integration](https://www.home-assistant.io/integrations/aladdin_connect/),
+  and Home Assistant's own code for how it makes a door ([`aladdin_connect/entity.py`](https://github.com/home-assistant/core/blob/dev/homeassistant/components/aladdin_connect/entity.py),
+  [`cover.py`](https://github.com/home-assistant/core/blob/dev/homeassistant/components/aladdin_connect/cover.py)) and how
+  SmartThings does ([`smartthings/cover.py`](https://github.com/home-assistant/core/blob/dev/homeassistant/components/smartthings/cover.py))
 
 ---
 

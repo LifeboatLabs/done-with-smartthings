@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const core = require('../done-with-smartthings.js');
-const { scenario, pair, localThings } = require('./fake-ha.js');
+const { scenario, pair, localThings, aladdinDoor, aladdinConnect } = require('./fake-ha.js');
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -204,6 +204,11 @@ test('entities pair up by kind, class and unit, never across domains', () => {
   assert.strictEqual(core.scorePair(olds[3], news[4]), -Infinity);
   const temp2 = e('sensor.new_temp', { device_class: 'temperature', unit: '°F', state_class: 'measurement', original_name: 'Temperature' });
   assert.deepStrictEqual(core.matchEntities([olds[2]], [temp2]), { 'sensor.hall_temperature': 'sensor.new_temp' }, '°C and °F are the same kind of unit');
+  // SmartThings makes a garage door a "door" cover; its own integration makes a "garage" one
+  const stDoor = e('cover.garage_door', { device_class: 'door' });
+  const garage = e('cover.garage_door_2', { device_class: 'garage' });
+  assert.ok(core.scorePair(stDoor, garage) >= core.MIN_SCORE + 3, 'a door and a garage door are clearly alike');
+  assert.ok(core.scorePair(stDoor, e('cover.blind', { device_class: 'shade' })) < core.scorePair(stDoor, garage));
 });
 
 test('ids are replaced exactly, and entity IDs are found on word boundaries', () => {
@@ -357,6 +362,86 @@ test('a Samsung appliance is found on LocalThings by its device ID, and waits fo
   const dev = s.ha.devices.find((d) => d.id === lt.device.id);
   assert.strictEqual(dev.name_by_user, 'Washer');
   assert.strictEqual(dev.area_id, 'kitchen');
+});
+
+test('an Aladdin Connect garage door is spotted on Home Assistant’s own Aladdin Connect integration', async () => {
+  const s = scenario();
+  const door = aladdinDoor(s, { name: 'Garage door' });
+  const snap = await snapshotOf(s);
+  const group = groupFor(snap, door.device);
+  assert.strictEqual(group.device.kind, 'cloud');
+  assert.strictEqual(core.brandOf(group.device).domain, 'aladdin_connect');
+  assert.strictEqual(core.brandOf(groupFor(snap, s.ids.motion.device).device), null, 'only devices from another brand’s cloud');
+  // SmartThings may give the maker as "Aladdin Connect" instead
+  assert.strictEqual(core.brandOf({ kind: 'cloud', manufacturer: 'Aladdin Connect' }).id, 'aladdin');
+  assert.strictEqual(core.brandOf({ kind: 'cloud', manufacturer: 'Philips', model: 'Hue' }), null);
+  // a Zigbee sensor with the same name isn't taken for it
+  pair(s.ha, s.zha, { name: 'Garage door', connections: [['zigbee', '00:15:8d:00:07:12:34:56']] }, []);
+  assert.strictEqual(core.statusOf(group, await core.readLive(s.ha.api()), []).status, 'waiting');
+  // two doors on Aladdin Connect: the one with the same name is the one
+  const [garage, workshop] = aladdinConnect(s.ha, [
+    { deviceId: 'b1c2d3e4f5', doorNumber: 1, name: 'Garage door', cover: 'cover.garage_door_2', battery: 'sensor.garage_door_battery_2' },
+    { deviceId: 'b1c2d3e4f5', doorNumber: 2, name: 'Workshop door', cover: 'cover.workshop_door', battery: 'sensor.workshop_door_battery' },
+  ]);
+  const live = await core.readLive(s.ha.api());
+  const matches = core.findMatches(group.device, live, []);
+  assert.deepStrictEqual(matches.map((m) => [m.device.id, m.how, m.sure]), [[workshop.device.id, 'maker', false], [garage.device.id, 'maker', true]]);
+  const st = core.statusOf(group, live, []);
+  assert.strictEqual(st.status, 'found');
+  assert.strictEqual(st.match.device.id, garage.device.id);
+  // a door renamed in one app only: the card asks, unless it's the only one there
+  const renamed = { ...group.device, name: 'Big door', name_by_user: null };
+  assert.strictEqual(core.statusOf({ ...group, device: renamed }, live, []).status, 'waiting');
+  const one = scenario();
+  const d1 = aladdinDoor(one, { name: 'Big door' });
+  const g1 = groupFor(await snapshotOf(one), d1.device);
+  const [only] = aladdinConnect(one.ha, [{ deviceId: 'a9', name: 'Garage door', cover: 'cover.garage_door', battery: 'sensor.garage_door_battery' }]);
+  const st1 = core.statusOf(g1, await core.readLive(one.ha.api()), []);
+  assert.strictEqual(st1.status, 'found');
+  assert.strictEqual(st1.match.device.id, only.device.id);
+});
+
+test('moving an Aladdin Connect garage door keeps its entity IDs, room and automations, and turns its battery on', async () => {
+  const s = scenario();
+  s.ha.addArea('garage', 'Garage');
+  const door = aladdinDoor(s, { name: 'Garage door', area_id: 'garage' });
+  s.ha.addAutomation('1700000000009', 'Close the garage at night', {
+    triggers: [{ trigger: 'time', at: '22:00' }],
+    conditions: [{ condition: 'state', entity_id: 'cover.garage_door', state: 'open' }],
+    actions: [{ device_id: door.device.id, entity_id: door.cover.id, domain: 'cover', type: 'close' }],
+  });
+  const snap = await snapshotOf(s);
+  const group = groupFor(snap, door.device);
+  // before 15 December SmartThings still has it: the card waits until it's removed there
+  const [garage] = aladdinConnect(s.ha, [{ deviceId: 'b1c2d3e4f5', name: 'Garage door', cover: 'cover.garage_door_2', battery: 'sensor.garage_door_battery_2' }]);
+  const first = await moveIt(s, snap, group, garage.device.id);
+  assert.strictEqual(first.plan.ok, false);
+  assert.ok(first.plan.blockers.some((b) => b.includes('Remove it in the SmartThings app first')));
+  // after 15 December: the old entities are leftovers, and it moves
+  s.ha.stopIntegration('smartthings');
+  const st = core.statusOf(group, await core.readLive(s.ha.api()), []);
+  assert.strictEqual(st.status, 'found');
+  assert.strictEqual(st.match.how, 'maker');
+  const { plan, run } = await moveIt(s, snap, group, garage.device.id);
+  assert.ok(plan.ok, plan.blockers.join(' '));
+  assert.deepStrictEqual(plan.moved.map((p) => [p.from, p.to]).sort(), [['cover.garage_door', 'cover.garage_door_2'], ['sensor.garage_door_battery', 'sensor.garage_door_battery_2']]);
+  assert.deepStrictEqual(plan.removals.sort(), ['cover.garage_door', 'sensor.garage_door_battery']);
+  assert.deepStrictEqual(plan.updates.map((u) => u.name), ['Close the garage at night']);
+  const result = await run();
+  assert.ok(result.ok, JSON.stringify(result.failed));
+  const cover = reg(s.ha, 'cover.garage_door');
+  assert.strictEqual(cover.platform, 'aladdin_connect');
+  assert.strictEqual(cover.device_id, garage.device.id);
+  const battery = reg(s.ha, 'sensor.garage_door_battery');
+  assert.strictEqual(battery.platform, 'aladdin_connect');
+  assert.strictEqual(battery.disabled_by, null, 'turned on, because the old one was on');
+  const dev = s.ha.devices.find((d) => d.id === garage.device.id);
+  assert.strictEqual(core.deviceName(dev), 'Garage door', 'it already had the name, so it isn’t renamed');
+  assert.strictEqual(dev.area_id, 'garage');
+  const auto = s.ha.configs.automation['1700000000009'];
+  assert.strictEqual(auto.conditions[0].entity_id, 'cover.garage_door', 'the entity ID is kept, so this needs no change');
+  assert.strictEqual(auto.actions[0].device_id, garage.device.id);
+  assert.strictEqual(auto.actions[0].entity_id, cover.id);
 });
 
 test('an undo that stops part way can carry on from where it stopped', async () => {
@@ -594,11 +679,12 @@ test('moving needs Home Assistant 2026.8 or later', () => {
 // ---------- wording and housekeeping ----------
 
 test('what people read is plain: no jargon', () => {
-  const text = JSON.stringify(core.KINDS) + JSON.stringify(core.HOW_FOUND);
-  for (const word of ['IEEE', 'OCF', 'VIPER', 'registry', 'UUID', 'websocket', 'EUI', 'fabric', 'click here']) {
+  const text = JSON.stringify(core.KINDS) + JSON.stringify(core.HOW_FOUND) + JSON.stringify(core.BRANDS.map((b) => [b.how, b.link[0]]));
+  for (const word of ['IEEE', 'OCF', 'VIPER', 'registry', 'UUID', 'websocket', 'EUI', 'fabric', 'click here', 'OAuth', 'domain']) {
     assert.ok(!text.toLowerCase().includes(word.toLowerCase()), word);
   }
   for (const k of core.KINDS) for (const [, key] of k.links) assert.ok(core.LINKS[key], key);
+  for (const b of core.BRANDS) assert.ok(core.LINKS[b.link[1]], b.link[1]);
 });
 
 test('the version is the same everywhere', () => {

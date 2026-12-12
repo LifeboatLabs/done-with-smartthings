@@ -1,7 +1,8 @@
 /*
- * Done With SmartThings 0.2.0
+ * Done With SmartThings 0.3.0
  * A Home Assistant dashboard card that moves SmartThings devices to Home Assistant's own
- * Zigbee, Z-Wave and Matter, and Samsung appliances to LocalThings, and keeps their names,
+ * Zigbee, Z-Wave and Matter, Samsung appliances to LocalThings, and Aladdin Connect garage
+ * doors to Home Assistant's own Aladdin Connect integration, and keeps their names,
  * rooms, entity IDs, history and automations.
  *
  * https://github.com/LifeboatLabs/done-with-smartthings
@@ -14,7 +15,7 @@
   'use strict';
 
   const core = {};
-  core.VERSION = '0.2.0';
+  core.VERSION = '0.3.0';
   core.DOMAIN = 'smartthings';
   core.CUTOFF = [2026, 12, 15]; // the old SmartThings connection stops working after this day
   core.STORE_KEY = 'done_with_smartthings';
@@ -33,6 +34,7 @@
     matter: 'https://www.home-assistant.io/integrations/matter/',
     samsungtv: 'https://www.home-assistant.io/integrations/samsungtv/',
     localthings: 'https://github.com/mbillow/localthings',
+    aladdin: 'https://www.home-assistant.io/integrations/aladdin_connect/',
     integrations: 'https://www.home-assistant.io/integrations/',
     companion: 'https://companion.home-assistant.io/',
     toggle: 'https://www.home-assistant.io/integrations/input_boolean/',
@@ -138,12 +140,35 @@
   ];
   core.kind = (id) => core.KINDS.find((k) => k.id === id) || core.KINDS.find((k) => k.id === 'unknown');
 
+  // Makers whose devices reach SmartThings through their own cloud, and the Home Assistant
+  // integration that talks to that cloud itself. The card names the integration, and looks there
+  // for the device. `test` reads the maker and model SmartThings gave Home Assistant (from the
+  // device's details in SmartThings' own records: smartthings/__init__.py) and the maker in
+  // SmartThings' diagnostics.
+  core.BRANDS = [
+    {
+      // Genie's Aladdin Connect garage doors. Home Assistant's own integration makes one device per
+      // door, named after the door in the Aladdin Connect app (aladdin_connect/entity.py). Which
+      // maker name SmartThings shows isn't documented, so either word will do.
+      id: 'aladdin', domain: 'aladdin_connect', test: /aladdin|genie/i,
+      how: 'This looks like a Genie Aladdin Connect garage door. Home Assistant has its own Aladdin Connect integration: add it and sign in with your Aladdin Connect account. The card spots the door by itself once it’s there.',
+      link: ['About Home Assistant’s Aladdin Connect integration', 'aladdin'],
+    },
+  ];
+  core.BRAND_KINDS = ['cloud', 'lan', 'unknown']; // the kinds whose next step is "find its maker's integration"
+  core.brandOf = function (device) {
+    if (!device || !core.BRAND_KINDS.includes(device.kind)) return null;
+    const said = [device.manufacturer, device.model, device.diag && device.diag.brand].filter(Boolean).join(' ');
+    return core.BRANDS.find((b) => b.test.test(said)) || null;
+  };
+
   core.HOW_FOUND = {
     zigbee: 'Same Zigbee address',
     serial: 'Same serial number',
     mac: 'Same network address',
     zwave: 'Same Z-Wave model',
     id: 'Same device ID',
+    maker: 'From its maker’s own integration',
     picked: 'You picked it',
   };
 
@@ -526,6 +551,12 @@
     const z2m = ieee ? 'zigbee2mqtt_0x' + ieee.replace(/:/g, '') : null;
     // LocalThings keys an appliance on its own device ID, which on some appliances is the SmartThings one.
     const stId = snapDevice.kind === 'appliance' ? core.stIdOf(snapDevice) : null;
+    // A device from another brand's cloud: look on that brand's own integration, when the card knows
+    // it. The two clouds share no ID, so the card is only sure when the name is the same too, or
+    // when it's the only one there (statusOf).
+    const brand = core.brandOf(snapDevice);
+    const names = [core.deviceName(snapDevice), snapDevice.name].filter(Boolean).map(core.normName);
+    const sameName = (d) => [core.deviceName(d), d.name].filter(Boolean).map(core.normName).some((n) => names.includes(n));
     for (const d of core.candidates(live, moves)) {
       let how = null;
       if (ieee && snapDevice.kind !== 'hub') {
@@ -541,7 +572,8 @@
         const want = `-${zw.mfr}:${zw.type}:${zw.id}`;
         if ((d.identifiers || []).some((p) => p[0] === 'zwave_js' && String(p[1]).endsWith(want))) how = 'zwave';
       }
-      if (how) out.push({ device: d, how, sure: how !== 'zwave' });
+      if (!how && brand && core.entryDomain(live, d) === brand.domain) how = 'maker';
+      if (how) out.push({ device: d, how, sure: how === 'maker' ? sameName(d) : how !== 'zwave' });
     }
     return out;
   };
@@ -560,7 +592,9 @@
 
   // ---------- pairing up entities ----------
 
-  core.SIMILAR = [['motion', 'occupancy', 'presence'], ['door', 'window', 'opening', 'garage_door'], ['moisture', 'water']];
+  // SmartThings makes every garage door a "door" cover (smartthings/cover.py). A garage door's own
+  // integration usually makes a "garage" one (aladdin_connect/cover.py does), so they count as alike.
+  core.SIMILAR = [['motion', 'occupancy', 'presence'], ['door', 'window', 'opening', 'garage_door', 'garage'], ['moisture', 'water']];
   core.UNIT_FAMILIES = [
     ['W', 'kW', 'MW', 'mW'], ['Wh', 'kWh', 'MWh', 'mWh', 'GJ', 'MJ'], ['°C', '°F', 'K'],
     ['V', 'mV'], ['A', 'mA'], ['L', 'mL', 'm³', 'ft³', 'gal'], ['hPa', 'kPa', 'Pa', 'mbar', 'bar', 'psi', 'inHg', 'mmHg'],
@@ -1017,6 +1051,7 @@
     .row .name { font-weight: 500; }
     .row .area { color: var(--secondary-text-color); font-size: 0.92em; }
     .row .grow { flex: 1 1 auto; }
+    .note.brand { margin: 6px 0 0; }
     .status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.92em; color: var(--secondary-text-color); }
     .status::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--disabled-text-color, #9e9e9e); flex: none; }
     .status.found { color: var(--primary-text-color); }
@@ -1138,7 +1173,7 @@
 
     _integration(device) {
       const domain = this._s.live ? core.entryDomain(this._s.live, device) : null;
-      const names = { zha: 'ZHA', mqtt: 'Zigbee2MQTT', zwave_js: 'Z-Wave JS', matter: 'Matter', samsungtv: 'Samsung Smart TV', localthings: 'LocalThings' };
+      const names = { zha: 'ZHA', mqtt: 'Zigbee2MQTT', zwave_js: 'Z-Wave JS', matter: 'Matter', samsungtv: 'Samsung Smart TV', localthings: 'LocalThings', aladdin_connect: 'Aladdin Connect' };
       return names[domain] || domain || '';
     }
 
@@ -1448,6 +1483,10 @@
         out.push('<span class="status">Nothing to move</span>');
       }
       out.push('</div>');
+      const brand = st.status === 'waiting' || st.status === 'gone' ? core.brandOf(d) : null;
+      if (brand) {
+        out.push(`<p class="note brand">${esc(brand.how)} <a href="${core.LINKS[brand.link[1]]}" target="_blank" rel="noopener">${esc(brand.link[0])}</a></p>`);
+      }
       if (this._s.result && this._s.result.groupId === g.id) out.push(this._resultBox());
       if (this._s.pick === g.id) out.push(this._pickPanel(g));
       if (this._s.review && this._s.review.groupId === g.id) out.push(this._reviewPanel(g));
